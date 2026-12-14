@@ -1,0 +1,23 @@
+{
+  "name": "authority",
+  "version": "1.0.0",
+  "description": "A modular toolkit for fiction writers in Obsidian.",
+  "main": "main.js",
+  "private": true,
+  "author": "whoisyona",
+  "scripts": {
+    "dev": "node esbuild.config.mjs",
+    "build": "tsc --noEmit && node esbuild.config.mjs production"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.3",
+    "@lezer/common": "^1.5.7",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "obsidian": "latest",
+    "typescript": "^5.9.0"
+  }
+}
