@@ -1,3 +1,4 @@
+import type { SettingsForm } from "../core/settingDefinitions";
 import { Modal, Notice, Setting } from "obsidian";
 import { Module } from "../core/module";
 import { runBatch } from "../core/batch";
@@ -35,7 +36,7 @@ function convertQuotes(line: string, style: "ru" | "en"): { text: string; count:
     if (chars[i] !== '"') continue;
     const prev = chars[i - 1];
     const next = chars[i + 1];
-    const opensHere = (!prev || /[\s(\[{—–\-/«„“‘‚]/.test(prev)) && !!next && !/\s/.test(next);
+    const opensHere = (!prev || /[\s([{—–\-/«„“‘‚]/.test(prev)) && !!next && !/\s/.test(next);
     const closesHere = !!prev && !/\s/.test(prev) && (!next || /[\s.,;:!?)\]}—–\-…»”’]/.test(next));
     const open = depth === 0 ? true : opensHere && !closesHere;
     const level = open ? depth : depth - 1;
@@ -70,7 +71,11 @@ export function typograph(text: string, rules: Rules, protect: ProtectOptions): 
     const sub = (re: RegExp, to: string | ((...a: string[]) => string), key: string) => {
       line = line.replace(re, (...args: unknown[]) => {
         bump(key);
-        return typeof to === "string" ? to.replace(/\$(\d)/g, (_, n: string) => String(args[Number(n)] ?? "")) : to(...(args as string[]));
+        if (typeof to !== "string") return to(...(args as string[]));
+        return to.replace(/\$(\d)/g, (_, n: string) => {
+          const capture = args[Number(n)];
+          return typeof capture === "string" ? capture : "";
+        });
       });
     };
 
@@ -184,11 +189,11 @@ export class TypographModule extends Module {
     });
   }
 
-  renderSettings(containerEl: HTMLElement): void {
+  defineSettings(form: SettingsForm): void {
     const { plugin } = this;
     const o = plugin.settings.typograph;
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("typo.quoteStyle"))
       .setDesc(t("typo.quoteStyleDesc"))
       .addDropdown((d) =>
@@ -202,7 +207,7 @@ export class TypographModule extends Module {
       );
 
     for (const key of RULE_KEYS) {
-      new Setting(containerEl)
+      form.row()
         .setName(t(`typo.rule.${key}` as TextKey))
         .setDesc(t(`typo.ruleDesc.${key}` as TextKey))
         .addToggle((tg) =>
@@ -213,7 +218,7 @@ export class TypographModule extends Module {
         );
     }
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("typo.runNote"))
       .setDesc(t("typo.runNoteDesc"))
       .addButton((b) =>
@@ -231,7 +236,7 @@ export class TypographModule extends Module {
           }
         }),
       );
-    new Setting(containerEl)
+    form.row()
       .setName(t("typo.runMany"))
       .setDesc(t("typo.runManyDesc"))
       .addButton((b) => b.setButtonText(t("typo.runManyBtn")).onClick(() => new ScopeModal(this).open()));

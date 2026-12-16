@@ -54,7 +54,7 @@ npm ci --ignore-scripts
 npm run check
 ```
 
-The manifest requires Obsidian 1.4.10 or later.
+Authority 1.1.1 requires Obsidian 1.13.0 or later for searchable, native settings. If your Obsidian is older, update it before installing this release.
 
 1. With Obsidian closed, copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/authority/`.
 2. Reopen Obsidian and enable **Authority** under **Settings → Community plugins**.

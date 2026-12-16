@@ -1,4 +1,5 @@
-import { Notice, Setting, TFile } from "obsidian";
+import type { SettingsForm } from "../core/settingDefinitions";
+import { Notice, TFile } from "obsidian";
 import { Module } from "../core/module";
 import { runBatch } from "../core/batch";
 import { findProtected, makeRangeCursor } from "../core/protect";
@@ -95,12 +96,12 @@ export class NbspModule extends Module {
     });
   }
 
-  renderSettings(containerEl: HTMLElement): void {
+  defineSettings(form: SettingsForm): void {
     const { plugin } = this;
     const o = plugin.settings.nbsp;
 
     const toggle = (name: string, desc: string, key: keyof typeof o) =>
-      new Setting(containerEl)
+      form.row()
         .setName(name)
         .setDesc(desc)
         .addToggle((tg) =>
@@ -115,7 +116,7 @@ export class NbspModule extends Module {
     toggle(t("nbsp.other"), t("nbsp.otherDesc"), "otherSpaces");
     toggle(t("nbsp.zero"), t("nbsp.zeroDesc"), "zeroWidth");
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("nbsp.runNote"))
       .setDesc(t("nbsp.runNoteDesc"))
       .addButton((b) =>
@@ -134,13 +135,13 @@ export class NbspModule extends Module {
         }),
       );
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("nbsp.runVault"))
       .setDesc(t("nbsp.runVaultDesc"))
       .addButton((b) =>
         b
           .setButtonText(t("nbsp.runVaultBtn"))
-          .setWarning()
+          .setDestructive()
           .onClick(async () => {
             const ok = await confirmDialog(this.app, {
               title: t("mod.nbsp.name"),

@@ -1,4 +1,4 @@
-import { App, Editor, Modal, Notice, Setting, TFile, TFolder, setIcon } from "obsidian";
+import { App, Editor, Modal, Notice, Setting, TFile, setIcon } from "obsidian";
 import { ProtectOptions, splitsProtected } from "./protect";
 import { t } from "../i18n";
 import { parseList } from "./text";
@@ -22,7 +22,7 @@ export function confirmDialog(
               this.answered = true;
               this.close();
             });
-            if (opts.danger) b.setWarning();
+            if (opts.danger) b.setDestructive();
             else b.setCta();
           });
       }
@@ -65,10 +65,8 @@ export function stamp(date = new Date()): string {
 
 export function folderOptions(app: App): Record<string, string> {
   const out: Record<string, string> = { "": t("scope.wholeVault") };
-  const entries =
-    typeof app.vault.getAllFolders === "function"
-      ? app.vault.getAllFolders(false)
-      : app.vault.getAllLoadedFiles().filter((f) => f instanceof TFolder && f.path !== "/");
+  // Called only when the author opens the bulk-edit scope picker.
+  const entries = app.vault.getAllFolders(false);
   const folders = entries.map((f) => f.path).sort((a, b) => a.localeCompare(b));
   for (const path of folders) out[path] = path;
   return out;
@@ -102,16 +100,24 @@ let labelId = 0;
 
 /** Keep the native Obsidian controls. Associate their visible labels across host versions. */
 export function labelControls(root: HTMLElement): void {
-  root.querySelectorAll<HTMLElement>(".setting-item").forEach((row) => {
-    const name = row.querySelector<HTMLElement>(".setting-item-name");
-    if (!name?.textContent) return;
-    if (!name.id) name.id = `authority-label-${++labelId}`;
-    const desc = row.querySelector<HTMLElement>(".setting-item-description");
-    if (desc?.textContent && !desc.id) desc.id = `authority-desc-${++labelId}`;
-    row.querySelectorAll<HTMLElement>("select,input,textarea,[role=switch],.checkbox-container").forEach((control) => {
-      if (!control.hasAttribute("aria-label")) control.setAttr("aria-labelledby", name.id);
-      if (desc?.id) control.setAttr("aria-describedby", desc.id);
-    });
+  root.querySelectorAll<HTMLElement>(".setting-item").forEach(labelSetting);
+}
+
+export function labelSetting(row: HTMLElement): void {
+  const controls = row.querySelector<HTMLElement>(".setting-item-control");
+  row.toggleClass("authority-compact-row", Boolean(controls?.querySelector(".checkbox-container,input[type=number]")));
+  controls?.toggleClass(
+    "authority-stacked-controls",
+    Boolean(controls.querySelector("textarea,select,input[type=text],.authority-chips,button + button")),
+  );
+  const name = row.querySelector<HTMLElement>(".setting-item-name");
+  if (!name?.textContent) return;
+  if (!name.id) name.id = `authority-label-${++labelId}`;
+  const desc = row.querySelector<HTMLElement>(".setting-item-description");
+  if (desc?.textContent && !desc.id) desc.id = `authority-desc-${++labelId}`;
+  row.querySelectorAll<HTMLElement>("select,input,textarea,[role=switch],.checkbox-container").forEach((control) => {
+    if (!control.hasAttribute("aria-label") && !control.hasAttribute("aria-labelledby")) control.setAttr("aria-labelledby", name.id);
+    if (desc?.id && !control.hasAttribute("aria-describedby")) control.setAttr("aria-describedby", desc.id);
   });
 }
 

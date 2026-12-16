@@ -1,8 +1,12 @@
 /** Accidental change detection only. Use SHA-256 when available in the host WebView. */
-export async function fingerprint(text: string, scheme?: string): Promise<string> {
-  if (globalThis.crypto?.subtle && !scheme?.startsWith("local:")) {
+export async function fingerprint(
+  text: string,
+  scheme?: string,
+  subtle: Pick<SubtleCrypto, "digest"> | undefined = typeof window === "undefined" ? undefined : window.crypto?.subtle,
+): Promise<string> {
+  if (subtle && !scheme?.startsWith("local:")) {
     const bytes = new TextEncoder().encode(text);
-    const result = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    const result = new Uint8Array(await subtle.digest("SHA-256", bytes));
     return "sha256:" + Array.from(result, (x) => x.toString(16).padStart(2, "0")).join("");
   }
   // An older WebView may have no SubtleCrypto. Never compare different schemes as equal.

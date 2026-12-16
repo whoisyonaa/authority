@@ -1,22 +1,125 @@
-name: Release
+name: Release Authority
 
 on:
   push:
-    tags: ["*"]
+    tags: ['[0-9]+.[0-9]+.[0-9]+']
 
-permissions:
-  contents: write
+permissions: {}
+concurrency:
+  group: authority-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  build:
+    if: github.repository == 'whoisyonaa/authority' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      commit: ${{ steps.version.outputs.commit }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          node-version: 22
-      - run: npm install
-      - run: npm run build
-      - run: gh release create "$GITHUB_REF_NAME" main.js manifest.json styles.css --title "$GITHUB_REF_NAME" --generate-notes
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.24.0'
+          package-manager-cache: false
+      - name: Check release version and commit
+        id: version
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/check-release.mjs "$GITHUB_REF_NAME"
+          commit="$(git rev-parse HEAD)"
+          main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [[ "$commit" != "$main" ]]; then
+            echo "Release tags must start from the current main commit." >&2
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Lint, test and build
+        run: npm run check
+      - name: Record the exact release files
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp main.js manifest.json styles.css release-assets/
+          (cd release-assets && sha256sum main.js manifest.json styles.css > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f "docs/release-notes/$GITHUB_REF_NAME.md" ]]; then
+            cp "docs/release-notes/$GITHUB_REF_NAME.md" release-assets/RELEASE-NOTES.md
+          fi
+      - name: Attest the release files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: |
+            release-assets/main.js
+            release-assets/manifest.json
+            release-assets/styles.css
+      - name: Pass the attested bytes to the publication job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: authority-release
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - name: Download this run's release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: authority-release
+          path: release-assets
+      - name: Verify the tag, file hashes and provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.build.outputs.commit }}
+        working-directory: release-assets
+        run: |
+          set -u
+          read -r kind object < <(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object | [.type, .sha] | @tsv')
+          for ((i = 0; i < 8; i++)); do
+            [[ "$kind" == tag ]] || break
+            read -r kind object < <(gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" --jq '.object | [.type, .sha] | @tsv')
+          done
+          if [[ "$kind" != commit || "$object" != "$SOURCE_COMMIT" ]]; then
+            echo "The tag no longer identifies the built commit." >&2
+            exit 1
+          fi
+          main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [[ "$main" != "$SOURCE_COMMIT" ]]; then
+            echo "main advanced during the build. Review before publishing." >&2
+            exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS.txt
+          for asset in main.js manifest.json styles.css; do
+            gh attestation verify "$asset" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "$GITHUB_REF" --source-digest "$SOURCE_COMMIT"
+          done
+      - name: Publish a new release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: release-assets
+        run: |
+          notes=(--generate-notes)
+          if [[ -f RELEASE-NOTES.md ]]; then
+            notes=(--notes-file RELEASE-NOTES.md)
+          fi
+          gh release create "$GITHUB_REF_NAME" main.js manifest.json styles.css \
+            --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Authority $GITHUB_REF_NAME" "${notes[@]}"

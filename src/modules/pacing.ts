@@ -1,6 +1,6 @@
+import type { SettingsForm } from "../core/settingDefinitions";
 import { Range } from "@codemirror/state";
 import { Decoration } from "@codemirror/view";
-import { Setting } from "obsidian";
 import { Module } from "../core/module";
 import type { Decorator, WindowContext } from "../core/editorHub";
 import { QuickToggle } from "../core/toggle";
@@ -46,7 +46,7 @@ export class PacingModule extends Module {
   protected onDisable(): void {
     this.plugin.hub.set("pacing", null);
     this.toggle.remove();
-    document.body.classList.remove("authority-pace-bg", "authority-pace-ul");
+    this.plugin.documents.clear(this.id);
   }
 
   onSettingsChanged(): void {
@@ -55,19 +55,28 @@ export class PacingModule extends Module {
 
   private apply(): void {
     const s = this.plugin.settings.pacing;
-    const body = document.body;
-    body.classList.toggle("authority-pace-bg", s.style === "background");
-    body.classList.toggle("authority-pace-ul", s.style === "underline");
-    const set = (name: string, color: string) => {
-      body.style.setProperty(`--authority-pace-${name}`, color);
-      body.style.setProperty(`--authority-pace-${name}-bg`, hexToRgba(color, s.opacity));
-    };
-    set("s-light", s.shortLight);
-    set("m-light", s.mediumLight);
-    set("l-light", s.longLight);
-    set("s-dark", s.shortDark);
-    set("m-dark", s.mediumDark);
-    set("l-dark", s.longDark);
+    this.plugin.documents.effect(this.id, (doc) => {
+      const body = doc.body;
+      body.classList.toggle("authority-pace-bg", s.style === "background");
+      body.classList.toggle("authority-pace-ul", s.style === "underline");
+      const set = (name: string, color: string) => {
+        body.style.setProperty(`--authority-pace-${name}`, color);
+        body.style.setProperty(`--authority-pace-${name}-bg`, hexToRgba(color, s.opacity));
+      };
+      set("s-light", s.shortLight);
+      set("m-light", s.mediumLight);
+      set("l-light", s.longLight);
+      set("s-dark", s.shortDark);
+      set("m-dark", s.mediumDark);
+      set("l-dark", s.longDark);
+      return () => {
+        for (const suffix of ["s-light", "m-light", "l-light", "s-dark", "m-dark", "l-dark"]) {
+          body.style.removeProperty(`--authority-pace-${suffix}`);
+          body.style.removeProperty(`--authority-pace-${suffix}-bg`);
+        }
+        body.classList.remove("authority-pace-bg", "authority-pace-ul");
+      };
+    });
     this.plugin.hub.set("pacing", s.active ? this.decorator : null);
     this.toggle.sync();
   }
@@ -94,11 +103,11 @@ export class PacingModule extends Module {
     },
   };
 
-  renderSettings(containerEl: HTMLElement): void {
+  defineSettings(form: SettingsForm): void {
     const { plugin } = this;
     const s = plugin.settings.pacing;
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("pace.active"))
       .setDesc(t("pace.activeDesc"))
       .addToggle((tg) =>
@@ -107,19 +116,19 @@ export class PacingModule extends Module {
           await plugin.saveSettings();
         }),
       );
-    new Setting(containerEl).setName(t("pace.shortMax")).setDesc(t("pace.shortMaxDesc")).addSlider((sl) =>
-      sl.setLimits(1, 15, 1).setValue(s.shortMax).setDynamicTooltip().onChange(async (v) => {
+    form.row().setName(t("pace.shortMax")).setDesc(t("pace.shortMaxDesc")).addSlider((sl) =>
+      sl.setLimits(1, 15, 1).setValue(s.shortMax).onChange(async (v) => {
         s.shortMax = Math.min(v, s.longMin - 1);
         await plugin.saveSettings();
       }),
     );
-    new Setting(containerEl).setName(t("pace.longMin")).setDesc(t("pace.longMinDesc")).addSlider((sl) =>
-      sl.setLimits(10, 80, 1).setValue(s.longMin).setDynamicTooltip().onChange(async (v) => {
+    form.row().setName(t("pace.longMin")).setDesc(t("pace.longMinDesc")).addSlider((sl) =>
+      sl.setLimits(10, 80, 1).setValue(s.longMin).onChange(async (v) => {
         s.longMin = Math.max(v, s.shortMax + 1);
         await plugin.saveSettings();
       }),
     );
-    new Setting(containerEl)
+    form.row()
       .setName(t("common.style"))
       .addDropdown((d) =>
         d.addOptions({ background: t("common.styleBg"), underline: t("common.styleUl") }).setValue(s.style).onChange(async (v) => {
@@ -127,16 +136,16 @@ export class PacingModule extends Module {
           await plugin.saveSettings();
         }),
       );
-    new Setting(containerEl).setName(t("common.intensity")).addSlider((sl) =>
-      sl.setLimits(0.1, 0.8, 0.05).setValue(s.opacity).setDynamicTooltip().onChange(async (v) => {
+    form.row().setName(t("common.intensity")).addSlider((sl) =>
+      sl.setLimits(0.1, 0.8, 0.05).setValue(s.opacity).onChange(async (v) => {
         s.opacity = v;
         await plugin.saveSettings();
       }),
     );
 
-    containerEl.createEl("h4", { text: t("pace.colorsLight") });
+    form.group(t("pace.colorsLight"));
     const color = (name: string, key: "shortLight" | "mediumLight" | "longLight" | "shortDark" | "mediumDark" | "longDark") =>
-      new Setting(containerEl).setName(name).addColorPicker((c) =>
+      form.row().setName(name).addColorPicker((c) =>
         c.setValue(s[key]).onChange(async (v) => {
           s[key] = v;
           await plugin.saveSettings();
@@ -145,7 +154,7 @@ export class PacingModule extends Module {
     color(t("pace.short"), "shortLight");
     color(t("pace.medium"), "mediumLight");
     color(t("pace.long"), "longLight");
-    containerEl.createEl("h4", { text: t("pace.colorsDark") });
+    form.group(t("pace.colorsDark"));
     color(t("pace.short"), "shortDark");
     color(t("pace.medium"), "mediumDark");
     color(t("pace.long"), "longDark");

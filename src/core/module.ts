@@ -1,6 +1,7 @@
 import type { EventRef } from "obsidian";
 import type AuthorityPlugin from "../main";
 import type { ModuleId } from "../settings";
+import type { SettingsForm } from "./settingDefinitions";
 
 /**
  * A self-contained feature. The plugin switches modules on and off at runtime:
@@ -57,5 +58,5 @@ export abstract class Module {
     this.cleanups.push(() => emitter.offref(ref));
   }
 
-  abstract renderSettings(containerEl: HTMLElement, redraw: () => void): void;
+  abstract defineSettings(form: SettingsForm, redraw: () => void): void;
 }

@@ -1,6 +1,7 @@
 import { analyzeDeferred, analyzeNote } from "../src/core/balance";
 import { fingerprint, replaceIfCurrent } from "../src/core/checkpoint";
 import test from "node:test";
+import { webcrypto } from "node:crypto";
 import assert from "node:assert/strict";
 import { dayKey, summarize, emptyDay, startOfWeek, computeStreak, addDays, daysInMonth, addMonths } from "../src/core/stats";
 import { frontmatterEnd, countWords, countChars } from "../src/core/text";
@@ -179,14 +180,15 @@ test("large note analysis yields and cancels cleanly", async () => {
   const text = "На улице шёл дождь.\n— Идём домой?\n".repeat(10000);
   const options = { wpm: 150, hyphenIsDialogue: false };
   let turns = 0;
+  const yieldToTest = () => Promise.resolve();
   const complete = await analyzeDeferred(text, options, () => {
     turns++;
     return true;
-  });
+  }, yieldToTest);
   assert(complete && complete.words === 60000 && complete.dialogueWords === 20000);
   assert(turns > 2);
   turns = 0;
-  assert.equal(await analyzeDeferred(text, options, () => ++turns < 3), null);
+  assert.equal(await analyzeDeferred(text, options, () => ++turns < 3, yieldToTest), null);
 });
 test("partial selections respect a code fence, links, comments, YAML, formula and HTML boundaries", () => {
   const text = "---\ntitle: NAME\n---\n```\ninside code\n```\n[[Link]] %%private%% $money$ <span>ok</span> a@b.co";
@@ -205,6 +207,13 @@ test("atomic file guard rejects a concurrent author edit", async () => {
   assert.equal(await replaceIfCurrent(vault, "a", "formatted", "original"), false);
   assert.equal(body, "author revised");
   assert.notEqual(await fingerprint(body), await fingerprint("original"));
+});
+test("fingerprints keep verified and legacy-fallback backups comparable", async () => {
+  const hash = await fingerprint("abc", undefined, webcrypto.subtle);
+  assert.equal(hash, "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  const oldFallback = await fingerprint("abc");
+  assert.match(oldFallback, /^local:/);
+  assert.equal(await fingerprint("abc", oldFallback, webcrypto.subtle), oldFallback);
 });
 test("an adapter-level sync conflict does not modify the primary or previous backup", async () => {
   const store = new Map([

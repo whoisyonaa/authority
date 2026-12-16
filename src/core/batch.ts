@@ -148,8 +148,10 @@ class BatchModal extends Modal {
     new Setting(contentEl)
       .addButton((b) => b.setButtonText(t("common.cancel")).onClick(() => this.close()))
       .addButton((b) => {
-        b.setButtonText(t("batch.apply")).setWarning();
-        this.applyButton = (enabled) => b.setDisabled(!enabled);
+        b.setButtonText(t("batch.apply")).setDestructive();
+        this.applyButton = (enabled) => {
+          b.setDisabled(!enabled);
+        };
         b.onClick(() => {
           const chosen = rows.filter((r) => r.on);
           this.close();

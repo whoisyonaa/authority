@@ -1,6 +1,6 @@
+import type { SettingsForm } from "../core/settingDefinitions";
 import { Range } from "@codemirror/state";
 import { Decoration } from "@codemirror/view";
-import { Setting } from "obsidian";
 import { Module } from "../core/module";
 import type { Decorator, WindowContext } from "../core/editorHub";
 import { stem } from "../core/stemmer";
@@ -57,7 +57,7 @@ export class TautologyModule extends Module {
   protected onDisable(): void {
     this.plugin.hub.set("tautology", null);
     this.toggle.remove();
-    document.body.classList.remove("authority-taut-bg", "authority-taut-ul");
+    this.plugin.documents.clear(this.id);
   }
 
   onSettingsChanged(): void {
@@ -69,13 +69,22 @@ export class TautologyModule extends Module {
     this.ignore = new Set(parseList(s.ignoreList).map((w) => w.toLowerCase()));
     this.stopRe = s.stopWords ? phraseRegex(parseList(s.stopList)) : null;
 
-    const body = document.body;
-    body.classList.toggle("authority-taut-bg", s.style === "background");
-    body.classList.toggle("authority-taut-ul", s.style === "underline");
-    for (const [name, color] of [["same", s.colorSame], ["stem", s.colorStem], ["stop", s.colorStop]] as const) {
-      body.style.setProperty(`--authority-taut-${name}`, color);
-      body.style.setProperty(`--authority-taut-${name}-bg`, hexToRgba(color, s.opacity));
-    }
+    this.plugin.documents.effect(this.id, (doc) => {
+      const body = doc.body;
+      body.classList.toggle("authority-taut-bg", s.style === "background");
+      body.classList.toggle("authority-taut-ul", s.style === "underline");
+      for (const [name, color] of [["same", s.colorSame], ["stem", s.colorStem], ["stop", s.colorStop]] as const) {
+        body.style.setProperty(`--authority-taut-${name}`, color);
+        body.style.setProperty(`--authority-taut-${name}-bg`, hexToRgba(color, s.opacity));
+      }
+      return () => {
+        for (const suffix of ["same", "stem", "stop"]) {
+          body.style.removeProperty(`--authority-taut-${suffix}`);
+          body.style.removeProperty(`--authority-taut-${suffix}-bg`);
+        }
+        body.classList.remove("authority-taut-bg", "authority-taut-ul");
+      };
+    });
     this.plugin.hub.set("tautology", s.active ? this.decorator : null);
     this.toggle.sync();
   }
@@ -133,11 +142,11 @@ export class TautologyModule extends Module {
     },
   };
 
-  renderSettings(containerEl: HTMLElement, redraw: () => void): void {
+  defineSettings(form: SettingsForm, redraw: () => void): void {
     const { plugin } = this;
     const s = plugin.settings.tautology;
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("taut.active"))
       .setDesc(t("taut.activeDesc"))
       .addToggle((tg) =>
@@ -146,21 +155,21 @@ export class TautologyModule extends Module {
           await plugin.saveSettings();
         }),
       );
-    new Setting(containerEl).setName(t("taut.radius")).setDesc(t("taut.radiusDesc")).addSlider((sl) =>
-      sl.setLimits(3, 80, 1).setValue(s.radius).setDynamicTooltip().onChange(async (v) => {
+    form.row().setName(t("taut.radius")).setDesc(t("taut.radiusDesc")).addSlider((sl) =>
+      sl.setLimits(3, 80, 1).setValue(s.radius).onChange(async (v) => {
         s.radius = v;
         await plugin.saveSettings();
       }),
     );
-    new Setting(containerEl).setName(t("taut.minLength")).setDesc(t("taut.minLengthDesc")).addSlider((sl) =>
-      sl.setLimits(2, 9, 1).setValue(s.minLength).setDynamicTooltip().onChange(async (v) => {
+    form.row().setName(t("taut.minLength")).setDesc(t("taut.minLengthDesc")).addSlider((sl) =>
+      sl.setLimits(2, 9, 1).setValue(s.minLength).onChange(async (v) => {
         s.minLength = v;
         await plugin.saveSettings();
       }),
     );
 
     const toggle = (name: string, desc: string, key: "sameWord" | "sameStem" | "ignoreCapitalized" | "stopWords") =>
-      new Setting(containerEl)
+      form.row()
         .setName(name)
         .setDesc(desc)
         .addToggle((tg) =>
@@ -174,7 +183,7 @@ export class TautologyModule extends Module {
     toggle(t("taut.capitalized"), t("taut.capitalizedDesc"), "ignoreCapitalized");
     toggle(t("taut.stopWords"), t("taut.stopWordsDesc"), "stopWords");
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("taut.stopList"))
       .setDesc(t("taut.stopListDesc"))
       .addTextArea((a) => {
@@ -191,7 +200,7 @@ export class TautologyModule extends Module {
           redraw();
         }),
       );
-    new Setting(containerEl)
+    form.row()
       .setName(t("taut.ignoreList"))
       .setDesc(t("taut.ignoreListDesc"))
       .addTextArea((a) => {
@@ -209,7 +218,7 @@ export class TautologyModule extends Module {
         }),
       );
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("common.style"))
       .addDropdown((d) =>
         d.addOptions({ background: t("common.styleBg"), underline: t("common.styleUl") }).setValue(s.style).onChange(async (v) => {
@@ -217,14 +226,14 @@ export class TautologyModule extends Module {
           await plugin.saveSettings();
         }),
       );
-    new Setting(containerEl).setName(t("common.intensity")).addSlider((sl) =>
-      sl.setLimits(0.1, 0.8, 0.05).setValue(s.opacity).setDynamicTooltip().onChange(async (v) => {
+    form.row().setName(t("common.intensity")).addSlider((sl) =>
+      sl.setLimits(0.1, 0.8, 0.05).setValue(s.opacity).onChange(async (v) => {
         s.opacity = v;
         await plugin.saveSettings();
       }),
     );
     const color = (name: string, key: "colorSame" | "colorStem" | "colorStop") =>
-      new Setting(containerEl).setName(name).addColorPicker((c) =>
+      form.row().setName(name).addColorPicker((c) =>
         c.setValue(s[key]).onChange(async (v) => {
           s[key] = v;
           await plugin.saveSettings();

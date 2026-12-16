@@ -100,12 +100,17 @@ export function analyzeNote(text: string, o: ReadingOptions): NoteStats {
 }
 
 /** Yield to the UI and stop as soon as the view is replaced, closed or changed. */
-export async function analyzeDeferred(text: string, o: ReadingOptions, stillCurrent: () => boolean): Promise<NoteStats | null> {
+export async function analyzeDeferred(
+  text: string,
+  o: ReadingOptions,
+  stillCurrent: () => boolean,
+  yieldToUI: () => Promise<void>,
+): Promise<NoteStats | null> {
   const source = readNote(text, o);
   while (stillCurrent()) {
     const step = source.next();
     if (step.done) return step.value;
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    await yieldToUI();
   }
   return null;
 }

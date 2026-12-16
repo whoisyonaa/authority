@@ -65,7 +65,13 @@ function showNote(root: HTMLElement, tracker: TrackerModule, body: string): void
     return;
   }
   const pending = root.createEl("p", { cls: "authority-muted", text: t("panel.loading"), attr: { role: "status" } });
-  void analyzeDeferred(body, options, () => pending.isConnected && root.contains(pending) && tracker.enabled).then((stats) => {
+  const ownerWindow = root.ownerDocument.defaultView ?? window;
+  void analyzeDeferred(
+    body,
+    options,
+    () => pending.isConnected && root.contains(pending) && tracker.enabled,
+    () => new Promise<void>((resolve) => ownerWindow.setTimeout(resolve, 0)),
+  ).then((stats) => {
     if (!stats || !pending.isConnected || !root.contains(pending)) return;
     pending.remove();
     noteContent(root, stats);

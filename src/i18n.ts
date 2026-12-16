@@ -22,12 +22,7 @@ export function setLanguageMode(value: "auto" | "en" | "ru"): void {
 /** The language in use: the manual choice, or the language of Obsidian. Anything but Russian falls back to English. */
 export function currentLang(): Lang {
   if (mode !== "auto") return mode;
-  let code = "";
-  try {
-    code = typeof getLanguage === "function" ? getLanguage() : (window.localStorage.getItem("language") ?? "");
-  } catch {
-    code = "";
-  }
+  const code = getLanguage();
   return code.toLowerCase().startsWith("ru") ? "ru" : "en";
 }
 

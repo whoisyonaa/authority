@@ -1,6 +1,6 @@
 /** Text helpers shared by every module. No lookbehind regexes anywhere: older iOS webviews reject them. */
 
-export const WORD_COUNT_RE = /[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu;
+export const WORD_COUNT_RE = /[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu;
 export const LETTERS_RE = /[\p{L}\p{M}]+/gu;
 const CYRILLIC = /[\u0400-\u04FF]/;
 const LATIN = /[A-Za-z\u00C0-\u024F]/;

@@ -1,6 +1,7 @@
 import { Command, Events, Notice, Plugin } from "obsidian";
 import { SerialWriter } from "./core/storage";
 import { EditorHub } from "./core/editorHub";
+import { WorkspaceDocuments } from "./core/workspaceDocuments";
 import { Module } from "./core/module";
 import { undoLastBatch } from "./core/batch";
 import { TextKey, currentLang, setLanguageMode, t } from "./i18n";
@@ -17,6 +18,7 @@ export default class AuthorityPlugin extends Plugin {
   settings: AuthoritySettings = mergeSettings(DEFAULT_SETTINGS);
   moduleList: Module[] = [];
   readonly hub = new EditorHub();
+  readonly documents = new WorkspaceDocuments();
   /** Fires "language" when the interface language changes. */
   readonly bus = new Events();
   tracker!: TrackerModule;
@@ -49,6 +51,7 @@ export default class AuthorityPlugin extends Plugin {
     }
     setLanguageMode(this.settings.language);
 
+    this.documents.start(this);
     this.registerEditorExtension(this.hub.extension());
 
     this.tracker = new TrackerModule(this);
@@ -73,6 +76,7 @@ export default class AuthorityPlugin extends Plugin {
 
   onunload(): void {
     this.moduleList.forEach((module) => module.disable());
+    this.documents.stop();
   }
 
   /** Registers a command whose name follows the interface language. */

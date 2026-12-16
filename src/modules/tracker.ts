@@ -1,5 +1,6 @@
+import type { SettingsForm } from "../core/settingDefinitions";
 import { EditorView, ViewUpdate } from "@codemirror/view";
-import { Notice, Platform, Setting, TFile, editorInfoField } from "obsidian";
+import { Notice, Platform, TFile, editorInfoField } from "obsidian";
 import { Module } from "../core/module";
 import {
   DayStat,
@@ -145,16 +146,20 @@ export class TrackerModule extends Module {
     });
 
     // Phones suspend the app without warning: save as soon as it goes to the background.
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") void this.saveNow();
-      else if (this.ready) {
-        this.today();
-        this.notify();
-        this.checkSummaries();
-      }
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    this.cleanup(() => document.removeEventListener("visibilitychange", onVisibility));
+    const visibilityKey = "tracker-visibility";
+    this.plugin.documents.effect(visibilityKey, (doc) => {
+      const onVisibility = () => {
+        if (doc.visibilityState === "hidden") void this.saveNow();
+        else if (this.ready) {
+          this.today();
+          this.notify();
+          this.checkSummaries();
+        }
+      };
+      doc.addEventListener("visibilitychange", onVisibility);
+      return () => doc.removeEventListener("visibilitychange", onVisibility);
+    });
+    this.cleanup(() => this.plugin.documents.clear(visibilityKey));
 
     const interval = window.setInterval(() => {
       if (!this.ready) return;
@@ -197,14 +202,12 @@ export class TrackerModule extends Module {
     const { workspace } = this.app;
     const existing = workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (existing) {
-      if (workspace.revealLeaf) await workspace.revealLeaf(existing);
-      else workspace.setActiveLeaf(existing, { focus: true });
+      await workspace.revealLeaf(existing);
       return;
     }
     const leaf = workspace.getRightLeaf(false) ?? workspace.getLeaf(true);
     await leaf.setViewState({ type: VIEW_TYPE, active: true });
-    if (workspace.revealLeaf) await workspace.revealLeaf(leaf);
-    else workspace.setActiveLeaf(leaf, { focus: true });
+    await workspace.revealLeaf(leaf);
   }
 
   // ------------------------------------------------------------ day and storage
@@ -298,7 +301,7 @@ export class TrackerModule extends Module {
       this.resetting = null;
       for (const run of replay) run();
       this.notify();
-      if (this.dirty && (!this.enabled || document.visibilityState === "hidden")) {
+      if (this.dirty && (!this.enabled || this.app.workspace.containerEl.ownerDocument.visibilityState === "hidden")) {
         // The plugin can be disabled before the adapter settles. Persist deferred edits, too.
         void this.saveNow();
       }
@@ -514,18 +517,18 @@ export class TrackerModule extends Module {
 
   // ------------------------------------------------------------ settings
 
-  renderSettings(containerEl: HTMLElement): void {
+  defineSettings(form: SettingsForm): void {
     const { plugin } = this;
     const s = plugin.settings.tracker;
 
-    new Setting(containerEl).setName(t("tracker.open")).addButton((b) =>
+    form.row().setName(t("tracker.open")).addButton((b) =>
       b
         .setButtonText(t("tracker.openBtn"))
         .setCta()
         .onClick(() => void this.openPanel()),
     );
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("tracker.metric"))
       .setDesc(t("tracker.metricDesc"))
       .addDropdown((d) =>
@@ -539,7 +542,7 @@ export class TrackerModule extends Module {
       );
 
     const number = (name: string, desc: string, get: () => number, set: (n: number) => void) =>
-      new Setting(containerEl)
+      form.row()
         .setName(name)
         .setDesc(desc)
         .addText((tx) => {
@@ -555,7 +558,7 @@ export class TrackerModule extends Module {
             await plugin.saveSettings();
           });
         });
-    new Setting(containerEl).setName(t("tracker.goals")).setHeading();
+    form.group(t("tracker.goals"));
     number(
       t("tracker.goalDaily"),
       t("tracker.goalDesc"),
@@ -581,7 +584,7 @@ export class TrackerModule extends Module {
       (n) => (s.goals.yearly = n),
     );
 
-    new Setting(containerEl).setName(t("tracker.streakTitle")).setHeading();
+    form.group(t("tracker.streakTitle"));
     number(
       t("tracker.threshold"),
       t("tracker.thresholdDesc"),
@@ -589,24 +592,25 @@ export class TrackerModule extends Module {
       (n) => (s.streakThreshold = Math.max(1, n)),
     );
 
-    const daysSetting = new Setting(containerEl).setName(t("tracker.daysOff")).setDesc(t("tracker.daysOffDesc"));
-    const chips = daysSetting.controlEl.createDiv({ cls: "authority-chips" });
-    const names = weekdayNames();
-    for (const day of s.weekStartsMonday ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6]) {
-      const chip = chips.createEl("button", {
-        cls: "authority-chip",
-        text: names[day],
-        attr: { type: "button", "aria-pressed": String(s.daysOff.includes(day)) },
-      });
-      chip.toggleClass("is-on", s.daysOff.includes(day));
-      chip.addEventListener("click", async () => {
-        s.daysOff = s.daysOff.includes(day) ? s.daysOff.filter((d) => d !== day) : [...s.daysOff, day];
+    form.row(t("tracker.daysOff"), t("tracker.daysOffDesc")).use((row) => {
+      const chips = row.controlEl.createDiv({ cls: "authority-chips" });
+      const names = weekdayNames();
+      for (const day of s.weekStartsMonday ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6]) {
+        const chip = chips.createEl("button", {
+          cls: "authority-chip",
+          text: names[day],
+          attr: { type: "button", "aria-pressed": String(s.daysOff.includes(day)) },
+        });
         chip.toggleClass("is-on", s.daysOff.includes(day));
-        chip.setAttr("aria-pressed", String(s.daysOff.includes(day)));
-        await plugin.saveSettings();
-      });
-    }
-    new Setting(containerEl)
+        chip.addEventListener("click", () => {
+          s.daysOff = s.daysOff.includes(day) ? s.daysOff.filter((d) => d !== day) : [...s.daysOff, day];
+          chip.toggleClass("is-on", s.daysOff.includes(day));
+          chip.setAttr("aria-pressed", String(s.daysOff.includes(day)));
+          void plugin.saveSettings();
+        });
+      }
+    });
+    form.row()
       .setName(t("tracker.datesOff"))
       .setDesc(t("tracker.datesOffDesc"))
       .addTextArea((a) => {
@@ -631,21 +635,20 @@ export class TrackerModule extends Module {
       (n) => (s.maxFreezes = n),
     );
 
-    new Setting(containerEl).setName(t("tracker.moreTitle")).setHeading();
-    new Setting(containerEl)
+    form.group(t("tracker.moreTitle"));
+    form.row()
       .setName(t("tracker.dayStart"))
       .setDesc(t("tracker.dayStartDesc"))
       .addSlider((sl) =>
         sl
           .setLimits(0, 8, 1)
           .setValue(s.dayStartHour)
-          .setDynamicTooltip()
           .onChange(async (v) => {
             s.dayStartHour = v;
             await plugin.saveSettings();
           }),
       );
-    new Setting(containerEl).setName(t("tracker.weekStart")).addDropdown((d) =>
+    form.row().setName(t("tracker.weekStart")).addDropdown((d) =>
       d
         .addOptions({ mon: t("tracker.monday"), sun: t("tracker.sunday") })
         .setValue(s.weekStartsMonday ? "mon" : "sun")
@@ -667,7 +670,7 @@ export class TrackerModule extends Module {
       (n) => (s.ignorePasteOver = n),
     );
     const toggle = (name: string, desc: string, key: "dashIsDialogue" | "statusBar" | "summaries") =>
-      new Setting(containerEl)
+      form.row()
         .setName(name)
         .setDesc(desc)
         .addToggle((tg) =>
@@ -680,7 +683,7 @@ export class TrackerModule extends Module {
     if (Platform.isDesktop) toggle(t("tracker.statusBar"), t("tracker.statusBarDesc"), "statusBar");
     toggle(t("tracker.summaries"), t("tracker.summariesDesc"), "summaries");
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("tracker.reports"))
       .addButton((b) =>
         b.setButtonText(t("tracker.monthBtn")).onClick(() => new SummaryModal(this, "month", this.todayKey().slice(0, 7)).open()),
@@ -689,13 +692,13 @@ export class TrackerModule extends Module {
         b.setButtonText(t("tracker.yearBtn")).onClick(() => new SummaryModal(this, "year", this.todayKey().slice(0, 4)).open()),
       );
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("tracker.reset"))
       .setDesc(t("tracker.resetDesc", { size: tp("unit.days", Object.keys(this.stats.days).length) }))
       .addButton((b) =>
         b
           .setButtonText(t("tracker.resetBtn"))
-          .setWarning()
+          .setDestructive()
           .setDisabled(!this.ready)
           .onClick(async () => {
             const ok = await confirmDialog(this.app, {

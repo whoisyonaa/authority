@@ -1,5 +1,6 @@
+import type { SettingsForm } from "../core/settingDefinitions";
 import { Range } from "@codemirror/state";
-import { Decoration, WidgetType } from "@codemirror/view";
+import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { FuzzySuggestModal, Modal, Notice, Setting, TFile } from "obsidian";
 import { Module } from "../core/module";
 import type { Decorator, WindowContext } from "../core/editorHub";
@@ -47,8 +48,8 @@ class SymbolWidget extends WidgetType {
     );
   }
 
-  toDOM(): HTMLElement {
-    return makeSymbolElement(document, this.icon, this.size, this.side);
+  toDOM(view: EditorView): HTMLElement {
+    return makeSymbolElement(view.dom.ownerDocument, this.icon, this.size, this.side);
   }
 
   ignoreEvent(): boolean {
@@ -57,17 +58,13 @@ class SymbolWidget extends WidgetType {
 }
 
 function makeSymbolElement(doc: Document, icon: Icon, size: number, side: "before" | "after"): HTMLElement {
-  const span = doc.createElement("span");
-  span.className = `authority-sym is-${side}`;
-  span.setAttribute("aria-hidden", "true");
+  const span = doc.adoptNode(createSpan({ cls: `authority-sym is-${side}`, attr: { "aria-hidden": "true" } }));
   span.style.setProperty("--authority-size", String(size));
   if (icon.src) {
-    const img = doc.createElement("img");
+    const img = span.createEl("img", { attr: { alt: "" } });
     img.referrerPolicy = "no-referrer";
     img.src = icon.src;
     img.draggable = false;
-    img.alt = "";
-    span.appendChild(img);
   } else {
     span.classList.add("is-text");
     span.textContent = icon.text;
@@ -108,8 +105,7 @@ export class SymbolsModule extends Module {
     this.cleanup(() => window.clearTimeout(this.timer));
     this.cleanup(() => {
       this.plugin.hub.set("symbols", null);
-      document.body.style.removeProperty("--authority-sym-gap");
-      document.body.style.removeProperty("--authority-sym-lift");
+      this.plugin.documents.clear(this.id);
     });
   }
 
@@ -121,8 +117,15 @@ export class SymbolsModule extends Module {
 
   private rebuild(): void {
     const s = this.plugin.settings.symbols;
-    document.body.style.setProperty("--authority-sym-gap", `${s.gap}em`);
-    document.body.style.setProperty("--authority-sym-lift", `${s.lift}em`);
+    this.plugin.documents.effect(this.id, (doc) => {
+      const style = doc.body.style;
+      style.setProperty("--authority-sym-gap", `${s.gap}em`);
+      style.setProperty("--authority-sym-lift", `${s.lift}em`);
+      return () => {
+        style.removeProperty("--authority-sym-gap");
+        style.removeProperty("--authority-sym-lift");
+      };
+    });
     this.icons = new Map();
     const exact = new Map<string, SymbolEntry>();
     const stems: Compiled["stems"] = [];
@@ -257,7 +260,7 @@ export class SymbolsModule extends Module {
       let seen = this.onceSeen.get(block);
       if (!seen) this.onceSeen.set(block, (seen = new Set()));
 
-      const fragment = root.ownerDocument.createDocumentFragment();
+      const fragment = root.ownerDocument.adoptNode(createFragment());
       let last = 0;
       for (const match of matches) {
         const icon = this.icons.get(match.entry.id);
@@ -277,11 +280,11 @@ export class SymbolsModule extends Module {
 
   // ------------------------------------------------------------ settings
 
-  renderSettings(containerEl: HTMLElement, redraw: () => void): void {
+  defineSettings(form: SettingsForm, redraw: () => void): void {
     const { plugin } = this;
     const s = plugin.settings.symbols;
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("sym.dictionary"))
       .setDesc(t("sym.dictionaryDesc"))
       .addButton((b) =>
@@ -292,40 +295,44 @@ export class SymbolsModule extends Module {
       )
       .addButton((b) => b.setButtonText(t("sym.editText")).onClick(() => new TextModal(this, redraw).open()));
 
-    const list = containerEl.createDiv({ cls: "authority-sym-list" });
-    if (!s.entries.length) list.createDiv({ cls: "authority-empty", text: t("sym.empty") });
-    for (const entry of s.entries) {
-      const row = list.createDiv({ cls: "authority-sym-row" });
-      const preview = row.createDiv({ cls: "authority-sym-preview" });
-      const icon = this.resolveIcon(entry);
-      preview.appendChild(makeSymbolElement(document, icon, 1.4, "before"));
-      row.createDiv({ cls: "authority-sym-terms", text: entry.terms.join(", ") });
-      const edit = row.createEl("button", {
-        text: t("common.edit"),
-        attr: { type: "button", "aria-label": t("common.edit") + ": " + entry.terms.join(", ") },
-      });
-      edit.addEventListener("click", () => new EntryModal(this, entry, redraw).open());
-      const del = row.createEl("button", {
-        text: t("common.delete"),
-        attr: { type: "button", "aria-label": t("common.delete") + ": " + entry.terms.join(", ") },
-      });
-      del.addEventListener("click", async () => {
-        if (
-          !(await confirmDialog(this.app, {
-            title: t("sym.dictionary"),
-            message: t("sym.deletePrompt", { terms: entry.terms.join(", ") }),
-            confirm: t("common.delete"),
-            danger: true,
-          }))
-        )
-          return;
-        s.entries = s.entries.filter((e) => e.id !== entry.id);
-        await plugin.saveSettings();
-        redraw();
-      });
-    }
+    form.row(t("sym.entries")).use((setting) => {
+      setting.settingEl.addClass("authority-full-row");
+      const list = setting.controlEl.createDiv({ cls: "authority-sym-list" });
+      if (!s.entries.length) list.createDiv({ cls: "authority-empty", text: t("sym.empty") });
+      for (const entry of s.entries) {
+        const row = list.createDiv({ cls: "authority-sym-row" });
+        const preview = row.createDiv({ cls: "authority-sym-preview" });
+        const icon = this.resolveIcon(entry);
+        preview.appendChild(makeSymbolElement(preview.ownerDocument, icon, 1.4, "before"));
+        row.createDiv({ cls: "authority-sym-terms", text: entry.terms.join(", ") });
+        const edit = row.createEl("button", {
+          text: t("common.edit"),
+          attr: { type: "button", "aria-label": t("common.edit") + ": " + entry.terms.join(", ") },
+        });
+        edit.addEventListener("click", () => new EntryModal(this, entry, redraw).open());
+        const del = row.createEl("button", {
+          text: t("common.delete"),
+          attr: { type: "button", "aria-label": t("common.delete") + ": " + entry.terms.join(", ") },
+        });
+        const remove = async () => {
+          if (
+            !(await confirmDialog(this.app, {
+              title: t("sym.dictionary"),
+              message: t("sym.deletePrompt", { terms: entry.terms.join(", ") }),
+              confirm: t("common.delete"),
+              danger: true,
+            }))
+          )
+            return;
+          s.entries = s.entries.filter((e) => e.id !== entry.id);
+          await plugin.saveSettings();
+          redraw();
+        };
+        del.addEventListener("click", () => void remove());
+      }
+    });
 
-    new Setting(containerEl).setName(t("sym.position")).addDropdown((d) =>
+    form.row().setName(t("sym.position")).addDropdown((d) =>
       d
         .addOptions({ before: t("sym.before"), after: t("sym.after") })
         .setValue(s.position)
@@ -334,40 +341,37 @@ export class SymbolsModule extends Module {
           await plugin.saveSettings();
         }),
     );
-    new Setting(containerEl)
+    form.row()
       .setName(t("sym.size"))
       .setDesc(t("sym.sizeDesc"))
       .addSlider((sl) =>
         sl
           .setLimits(0.6, 3, 0.05)
           .setValue(s.size)
-          .setDynamicTooltip()
           .onChange(async (v) => {
             s.size = v;
             await plugin.saveSettings();
           }),
       );
-    new Setting(containerEl)
+    form.row()
       .setName(t("sym.gap"))
       .setDesc(t("sym.gapDesc"))
       .addSlider((sl) =>
         sl
           .setLimits(0, 1, 0.05)
           .setValue(s.gap)
-          .setDynamicTooltip()
           .onChange(async (v) => {
             s.gap = v;
             await plugin.saveSettings();
           }),
       );
-    new Setting(containerEl)
+    form.row()
       .setName(t("sym.lift"))
       .setDesc(t("sym.liftDesc"))
       .addSlider((sl) =>
         sl
           .setLimits(-0.4, 0.5, 0.02)
           .setValue(s.lift)
-          .setDynamicTooltip()
           .onChange(async (v) => {
             s.lift = v;
             await plugin.saveSettings();
@@ -379,7 +383,7 @@ export class SymbolsModule extends Module {
       desc: string,
       key: "once" | "caseSensitive" | "skipHeadings" | "showInSource" | "showInReading",
     ) =>
-      new Setting(containerEl)
+      form.row()
         .setName(name)
         .setDesc(desc)
         .addToggle((tg) =>

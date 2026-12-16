@@ -1,6 +1,7 @@
+import type { SettingsForm } from "../core/settingDefinitions";
 import { Range } from "@codemirror/state";
 import { Decoration } from "@codemirror/view";
-import { Editor, Notice, Setting } from "obsidian";
+import { Editor, Notice } from "obsidian";
 import { Module } from "../core/module";
 import type { Decorator, WindowContext } from "../core/editorHub";
 import { QuickToggle } from "../core/toggle";
@@ -161,6 +162,7 @@ export class LinguoModule extends Module {
   protected onDisable(): void {
     this.plugin.hub.set("linguo", null);
     this.toggle.remove();
+    this.plugin.documents.clear(this.id);
   }
 
   onSettingsChanged(): void {
@@ -177,15 +179,23 @@ export class LinguoModule extends Module {
     this.yoMode = s.yo;
     this.yoMap = buildYoMap(parseList(s.yoExtra));
 
-    const body = document.body;
-    for (const [name, color] of [
-      ["mixed", s.colorMixed],
-      ["name", s.colorNames],
-      ["yo", s.colorYo],
-    ] as const) {
-      body.style.setProperty(`--authority-ling-${name}`, color);
-      body.style.setProperty(`--authority-ling-${name}-bg`, hexToRgba(color, s.opacity));
-    }
+    this.plugin.documents.effect(this.id, (doc) => {
+      const body = doc.body;
+      for (const [name, color] of [
+        ["mixed", s.colorMixed],
+        ["name", s.colorNames],
+        ["yo", s.colorYo],
+      ] as const) {
+        body.style.setProperty(`--authority-ling-${name}`, color);
+        body.style.setProperty(`--authority-ling-${name}-bg`, hexToRgba(color, s.opacity));
+      }
+      return () => {
+        for (const suffix of ["mixed", "name", "yo"]) {
+          body.style.removeProperty(`--authority-ling-${suffix}`);
+          body.style.removeProperty(`--authority-ling-${suffix}-bg`);
+        }
+      };
+    });
     this.plugin.hub.set("linguo", s.active ? this.decorator : null);
     this.toggle.sync();
   }
@@ -353,11 +363,11 @@ export class LinguoModule extends Module {
 
   // ------------------------------------------------------------ settings
 
-  renderSettings(containerEl: HTMLElement): void {
+  defineSettings(form: SettingsForm): void {
     const { plugin } = this;
     const s = plugin.settings.linguo;
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("ling.active"))
       .setDesc(t("ling.activeDesc"))
       .addToggle((tg) =>
@@ -367,7 +377,7 @@ export class LinguoModule extends Module {
         }),
       );
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("ling.mixed"))
       .setDesc(t("ling.mixedDesc"))
       .addToggle((tg) =>
@@ -377,7 +387,7 @@ export class LinguoModule extends Module {
         }),
       );
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("ling.names"))
       .setDesc(t("ling.namesDesc"))
       .addToggle((tg) =>
@@ -386,7 +396,7 @@ export class LinguoModule extends Module {
           await plugin.saveSettings();
         }),
       );
-    new Setting(containerEl)
+    form.row()
       .setName(t("ling.extraNames"))
       .setDesc(t("ling.extraNamesDesc"))
       .addTextArea((a) => {
@@ -398,20 +408,19 @@ export class LinguoModule extends Module {
           });
         a.inputEl.rows = 3;
       });
-    new Setting(containerEl)
+    form.row()
       .setName(t("ling.distance"))
       .setDesc(t("ling.distanceDesc"))
       .addSlider((sl) =>
         sl
           .setLimits(1, 2, 1)
           .setValue(s.maxDistance)
-          .setDynamicTooltip()
           .onChange(async (v) => {
             s.maxDistance = v;
             await plugin.saveSettings();
           }),
       );
-    new Setting(containerEl)
+    form.row()
       .setName(t("ling.capitalized"))
       .setDesc(t("ling.capitalizedDesc"))
       .addToggle((tg) =>
@@ -421,7 +430,7 @@ export class LinguoModule extends Module {
         }),
       );
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("ling.yo"))
       .setDesc(t("ling.yoDesc"))
       .addDropdown((d) =>
@@ -433,7 +442,7 @@ export class LinguoModule extends Module {
             await plugin.saveSettings();
           }),
       );
-    new Setting(containerEl)
+    form.row()
       .setName(t("ling.yoExtra"))
       .setDesc(t("ling.yoExtraDesc"))
       .addTextArea((a) => {
@@ -446,18 +455,17 @@ export class LinguoModule extends Module {
         a.inputEl.rows = 2;
       });
 
-    new Setting(containerEl).setName(t("common.intensity")).addSlider((sl) =>
+    form.row().setName(t("common.intensity")).addSlider((sl) =>
       sl
         .setLimits(0.1, 0.8, 0.05)
         .setValue(s.opacity)
-        .setDynamicTooltip()
         .onChange(async (v) => {
           s.opacity = v;
           await plugin.saveSettings();
         }),
     );
     const color = (name: string, key: "colorMixed" | "colorNames" | "colorYo") =>
-      new Setting(containerEl).setName(name).addColorPicker((c) =>
+      form.row().setName(name).addColorPicker((c) =>
         c.setValue(s[key]).onChange(async (v) => {
           s[key] = v;
           await plugin.saveSettings();
@@ -467,7 +475,7 @@ export class LinguoModule extends Module {
     color(t("ling.colorNames"), "colorNames");
     color(t("ling.colorYo"), "colorYo");
 
-    new Setting(containerEl)
+    form.row()
       .setName(t("ling.fixNow"))
       .setDesc(t("ling.fixNowDesc"))
       .addButton((b) =>
