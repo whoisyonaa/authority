@@ -41,22 +41,28 @@ Pacing view, Repeat checker, and Linguo shield each have a **toggle highlighting
 ### Clean up a manuscript
 
 - **Typographer.** Run **Typographer: polish this note (or selection)** for quotes, dashes, ellipses, and punctuation. Use **Typographer: polish several notes…** to apply your chosen rules in bulk.
-- **Space cleanup.** Select **Clean this note** or **Scan the vault…** in its settings. Replace non-breaking and other selected spaces with regular spaces, or remove zero-width marks.
+- **Slopspace exterminator.** Select **Clean this note** or **Scan the vault…** in its settings. Replace non-breaking and other selected spaces with regular spaces, or remove zero-width marks.
 
 Both tools preview bulk edits so you can choose which notes to change. Keep backups on to undo the last run; notes edited after the preview are skipped.
 
 ## Build and install
 
-The manifest requires Obsidian 1.4.10 or later. Use Node.js 22.13+ or 24:
+Download the three plugin files from [GitHub Releases](https://github.com/whoisyonaa/authority/releases). To build them from source, use Node.js 22.13+ or 24:
 
 ```sh
 npm ci --ignore-scripts
 npm run check
 ```
 
+The manifest requires Obsidian 1.4.10 or later.
+
 1. With Obsidian closed, copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/authority/`.
 2. Reopen Obsidian and enable **Authority** under **Settings → Community plugins**.
 
 Updating? Test in a copy of your vault first. Replace only those three files and keep `data.json`, `stats.json` and any backups.
+
+## Privacy
+
+Authority does not send note contents or usage analytics. It stores settings, writing statistics, and backups in your vault. Auto-symbols can load images from URLs you add, which contacts the hosts of those images. Use vault images or text symbols to keep the plugin offline.
 
 [MIT license](LICENSE)

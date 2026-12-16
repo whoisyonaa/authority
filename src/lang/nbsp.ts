@@ -1,5 +1,5 @@
 export const en = {
-  "mod.nbsp.name": "Space cleanup",
+  "mod.nbsp.name": "Slopspace exterminator",
   "mod.nbsp.desc": "Normalize spaces in one or more notes.",
   "cmd.nbspNote": "Replace non-breaking spaces in this note (or selection)",
   "cmd.nbspVault": "Replace non-breaking spaces in the whole vault",
