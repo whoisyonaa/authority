@@ -22,7 +22,9 @@ const pad = (n: number) => String(n).padStart(2, "0");
 
 /** "2026-03-14" for the local day of `date`. With startHour = 4, 02:30 still belongs to the day before. */
 export function dayKey(date: Date, startHour = 0): string {
-  const shifted = new Date(date.getTime() - startHour * 3600000);
+  const shifted = new Date(date);
+  // Compare wall time, not elapsed milliseconds: DST creates 23- and 25-hour days.
+  if (date.getHours() < startHour) shifted.setDate(date.getDate() - 1);
   return `${shifted.getFullYear()}-${pad(shifted.getMonth() + 1)}-${pad(shifted.getDate())}`;
 }
 
@@ -74,13 +76,20 @@ export interface Summary extends DayStat {
   bestDay: { key: string; value: number } | null;
   goalDays: number;
   hours: number[];
-  /** Words written per calendar month inside the range, for year charts. */
+  /** Selected metric per calendar month inside the range, for year charts. */
   months: Record<string, number>;
 }
 
 /** Totals for every day from `from` to `to` (inclusive keys). */
 export function summarize(days: Record<string, DayStat>, from: string, to: string, metric: Metric, dailyGoal: number): Summary {
-  const sum: Summary = { ...emptyDay(), activeDays: 0, bestDay: null, goalDays: 0, hours: new Array<number>(24).fill(0), months: {} };
+  const sum: Summary = {
+    ...emptyDay(),
+    activeDays: 0,
+    bestDay: null,
+    goalDays: 0,
+    hours: new Array<number>(24).fill(0),
+    months: {},
+  };
   for (const key of Object.keys(days)) {
     if (key < from || key > to) continue;
     const d = days[key];
@@ -92,12 +101,13 @@ export function summarize(days: Record<string, DayStat>, from: string, to: strin
     sum.cr += d.cr;
     sum.ed += d.ed;
     const value = metricOf(d, metric);
-    if (value > 0 || d.ev > 0) sum.activeDays++;
-    if (!sum.bestDay || value > sum.bestDay.value) sum.bestDay = { key, value };
+    if (d.w > 0 || d.c > 0 || d.ev > 0) sum.activeDays++;
+    if (value > 0 && (!sum.bestDay || value > sum.bestDay.value || (value === sum.bestDay.value && key < sum.bestDay.key)))
+      sum.bestDay = { key, value };
     if (dailyGoal > 0 && value >= dailyGoal) sum.goalDays++;
     d.h?.forEach((v, i) => (sum.hours[i] += v));
     const ym = key.slice(0, 7);
-    sum.months[ym] = (sum.months[ym] ?? 0) + d.w;
+    sum.months[ym] = (sum.months[ym] ?? 0) + value;
   }
   return sum;
 }
@@ -130,7 +140,14 @@ export interface StreakResult {
 export function computeStreak(days: Record<string, DayStat>, today: string, o: StreakOptions): StreakResult {
   const keys = Object.keys(days).sort();
   const todayValue = metricOf(days[today], o.metric);
-  const result: StreakResult = { streak: 0, best: 0, freezes: 0, frozen: [], todayDone: todayValue >= o.threshold, remaining: Math.max(0, o.threshold - todayValue) };
+  const result: StreakResult = {
+    streak: 0,
+    best: 0,
+    freezes: 0,
+    frozen: [],
+    todayDone: todayValue >= o.threshold,
+    remaining: Math.max(0, o.threshold - todayValue),
+  };
   if (!keys.length) return result;
 
   let streak = 0;

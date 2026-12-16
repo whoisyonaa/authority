@@ -13,14 +13,13 @@ export interface Span {
 /** Length of the YAML frontmatter block at the very start of a note, or 0. */
 export function frontmatterEnd(text: string): number {
   if (!text.startsWith("---")) return 0;
-  const match = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  const match = /^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)??---[ \t]*(?:\r?\n|$)/.exec(text);
   return match ? match[0].length : 0;
 }
 
 export function countWords(text: string): number {
   const body = text.slice(frontmatterEnd(text));
-  const found = body.match(WORD_COUNT_RE);
-  return found ? found.length : 0;
+  return wordsIn(body);
 }
 
 export function countChars(text: string): { all: number; noSpaces: number } {
@@ -51,8 +50,38 @@ export function dominantScript(text: string): "cyr" | "lat" | "none" {
 // ---------------------------------------------------------------- sentences
 
 const ABBREVIATIONS = new Set([
-  "т", "д", "п", "е", "к", "г", "гг", "см", "им", "ср", "напр", "рис", "табл", "стр", "англ", "лат", "тыс", "млн", "млрд",
-  "mr", "mrs", "ms", "dr", "st", "vs", "etc", "eg", "ie", "no", "jr", "sr", "prof",
+  "т",
+  "д",
+  "п",
+  "е",
+  "к",
+  "г",
+  "гг",
+  "см",
+  "им",
+  "ср",
+  "напр",
+  "рис",
+  "табл",
+  "стр",
+  "англ",
+  "лат",
+  "тыс",
+  "млн",
+  "млрд",
+  "mr",
+  "mrs",
+  "ms",
+  "dr",
+  "st",
+  "vs",
+  "etc",
+  "eg",
+  "ie",
+  "no",
+  "jr",
+  "sr",
+  "prof",
 ]);
 
 /** True if the dot after `word` probably belongs to an abbreviation or an initial. */
@@ -66,32 +95,35 @@ const SENTENCE_END_RE = /[.!?…]+["»”’)\]]*(?=\s|$)/g;
 
 /** Splits one line (paragraph) into sentence spans, relative to the start of `line`. */
 export function splitSentences(line: string): Span[] {
-  const spans: Span[] = [];
-  let start = 0;
-  SENTENCE_END_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = SENTENCE_END_RE.exec(line)) !== null) {
-    const end = match.index + match[0].length;
-    if (match[0].startsWith(".") && match[0].length === 1) {
-      const before = line.slice(start, match.index).match(/([\p{L}]+)$/u);
-      if (before && isAbbreviation(before[1])) continue;
-    }
-    pushSpan(line, spans, start, end);
-    start = end;
-  }
-  pushSpan(line, spans, start, line.length);
-  return spans;
+  return Array.from(sentenceSpans(line));
 }
 
-function pushSpan(line: string, spans: Span[], from: number, to: number): void {
-  while (from < to && /\s/.test(line[from])) from++;
-  while (to > from && /\s/.test(line[to - 1])) to--;
-  if (to > from) spans.push({ from, to });
+/** Independent matcher per iterator; async readers may interleave safely. */
+export function* sentenceSpans(line: string): Generator<Span> {
+  let start = 0;
+  const pattern = new RegExp(SENTENCE_END_RE);
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(line)) !== null) {
+    const end = match.index + match[0].length;
+    if (match[0] === ".") {
+      const before = line.slice(Math.max(start, match.index - 24), match.index).match(/([\p{L}]+)$/u);
+      if (before && isAbbreviation(before[1])) continue;
+    }
+    while (start < end && /\s/.test(line[start])) start++;
+    if (end > start) yield { from: start, to: end };
+    start = end;
+  }
+  let end = line.length;
+  while (start < end && /\s/.test(line[start])) start++;
+  while (end > start && /\s/.test(line[end - 1])) end--;
+  if (end > start) yield { from: start, to: end };
 }
 
 export function wordsIn(text: string): number {
-  const found = text.match(WORD_COUNT_RE);
-  return found ? found.length : 0;
+  let count = 0;
+  WORD_COUNT_RE.lastIndex = 0;
+  while (WORD_COUNT_RE.test(text)) count++;
+  return count;
 }
 
 // ---------------------------------------------------------------- distance
@@ -123,7 +155,11 @@ export function escapeRegExp(value: string): string {
 
 export function hexToRgba(hex: string, alpha: number): string {
   let h = hex.replace("#", "");
-  if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+  if (h.length === 3)
+    h = h
+      .split("")
+      .map((c) => c + c)
+      .join("");
   const n = parseInt(h.slice(0, 6), 16);
   if (Number.isNaN(n)) return `rgba(255, 200, 0, ${alpha})`;
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;

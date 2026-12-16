@@ -4,7 +4,7 @@ import { Editor, Notice, Setting } from "obsidian";
 import { Module } from "../core/module";
 import type { Decorator, WindowContext } from "../core/editorHub";
 import { QuickToggle } from "../core/toggle";
-import { applyTextToEditor } from "../core/ui";
+import { protectedSelection, applyTextToEditor } from "../core/ui";
 import { findProtected, makeRangeCursor } from "../core/protect";
 import { LETTERS_RE, hexToRgba, isCyrillic, isLatin, levenshtein, parseList, startsUpper } from "../core/text";
 import { buildYoMap } from "../data/yo";
@@ -14,8 +14,30 @@ import type { SymbolsModule } from "./symbols";
 
 /** Latin letters that look like Cyrillic ones, and the other way round. */
 const LAT_TO_CYR: Record<string, string> = {
-  a: "а", c: "с", e: "е", o: "о", p: "р", x: "х", y: "у", k: "к", m: "м", t: "т", h: "н", b: "в",
-  A: "А", B: "В", C: "С", E: "Е", H: "Н", K: "К", M: "М", O: "О", P: "Р", T: "Т", X: "Х", Y: "У",
+  a: "а",
+  c: "с",
+  e: "е",
+  o: "о",
+  p: "р",
+  x: "х",
+  y: "у",
+  k: "к",
+  m: "м",
+  t: "т",
+  h: "н",
+  b: "в",
+  A: "А",
+  B: "В",
+  C: "С",
+  E: "Е",
+  H: "Н",
+  K: "К",
+  M: "М",
+  O: "О",
+  P: "Р",
+  T: "Т",
+  X: "Х",
+  Y: "У",
 };
 const CYR_TO_LAT: Record<string, string> = Object.fromEntries(Object.entries(LAT_TO_CYR).map(([l, c]) => [c, l]));
 
@@ -122,11 +144,14 @@ export class LinguoModule extends Module {
       this.app.workspace.on("editor-menu", (menu, editor) => {
         const hit = this.suggestionAt(editor);
         if (!hit) return;
+        const previous = editor.getRange(hit.from, hit.to);
         menu.addItem((item) =>
           item
             .setTitle(hit.title)
             .setIcon("spell-check")
-            .onClick(() => editor.replaceRange(hit.replacement, hit.from, hit.to)),
+            .onClick(() => {
+              if (editor.getRange(hit.from, hit.to) === previous) editor.replaceRange(hit.replacement, hit.from, hit.to);
+            }),
         );
       }),
       this.app.workspace,
@@ -153,7 +178,11 @@ export class LinguoModule extends Module {
     this.yoMap = buildYoMap(parseList(s.yoExtra));
 
     const body = document.body;
-    for (const [name, color] of [["mixed", s.colorMixed], ["name", s.colorNames], ["yo", s.colorYo]] as const) {
+    for (const [name, color] of [
+      ["mixed", s.colorMixed],
+      ["name", s.colorNames],
+      ["yo", s.colorYo],
+    ] as const) {
       body.style.setProperty(`--authority-ling-${name}`, color);
       body.style.setProperty(`--authority-ling-${name}-bg`, hexToRgba(color, s.opacity));
     }
@@ -237,7 +266,9 @@ export class LinguoModule extends Module {
   // ------------------------------------------------------------ fixes
 
   /** A suggestion for the word under the cursor, for the context menu. */
-  private suggestionAt(editor: Editor): { title: string; replacement: string; from: { line: number; ch: number }; to: { line: number; ch: number } } | null {
+  private suggestionAt(
+    editor: Editor,
+  ): { title: string; replacement: string; from: { line: number; ch: number }; to: { line: number; ch: number } } | null {
     const cursor = editor.getCursor();
     const line = editor.getLine(cursor.line);
     LETTERS_RE.lastIndex = 0;
@@ -249,6 +280,9 @@ export class LinguoModule extends Module {
       const word = m[0];
       const from = { line: cursor.line, ch: start };
       const to = { line: cursor.line, ch: end };
+      const position = editor.posToOffset(from);
+      if (findProtected(editor.getValue(), this.plugin.settings.protect).some(([a, b]) => a <= position && position < b))
+        return null;
       const s = this.plugin.settings.linguo;
 
       if (s.mixed) {
@@ -270,12 +304,14 @@ export class LinguoModule extends Module {
   }
 
   private fixMixedIn(editor: Editor): void {
+    if (protectedSelection(editor, this.plugin.settings.protect)) return;
     const source = editor.getSelection() || editor.getValue();
     const result = this.rewrite(source, (word) => checkMixed(word)?.fixed ?? null);
     this.finish(editor, result, source, "ling.fixedMixed");
   }
 
   private fixYoIn(editor: Editor): void {
+    if (protectedSelection(editor, this.plugin.settings.protect)) return;
     const source = editor.getSelection() || editor.getValue();
     const docHasYo = /[ёЁ]/.test(editor.getValue());
     const mode = this.yoMode === "off" ? "always" : this.yoMode;
@@ -300,7 +336,12 @@ export class LinguoModule extends Module {
     return { text: out, count };
   }
 
-  private finish(editor: Editor, result: { text: string; count: number }, source: string, key: "ling.fixedMixed" | "ling.fixedYo"): void {
+  private finish(
+    editor: Editor,
+    result: { text: string; count: number },
+    source: string,
+    key: "ling.fixedMixed" | "ling.fixedYo",
+  ): void {
     if (!result.count) {
       new Notice(`Authority: ${t("ling.nothing")}`);
       return;
@@ -315,7 +356,6 @@ export class LinguoModule extends Module {
   renderSettings(containerEl: HTMLElement): void {
     const { plugin } = this;
     const s = plugin.settings.linguo;
-    containerEl.createEl("p", { cls: "setting-item-description", text: t("ling.intro") });
 
     new Setting(containerEl)
       .setName(t("ling.active"))
@@ -350,18 +390,27 @@ export class LinguoModule extends Module {
       .setName(t("ling.extraNames"))
       .setDesc(t("ling.extraNamesDesc"))
       .addTextArea((a) => {
-        a.setPlaceholder("Артуриус, Эльдория").setValue(s.extraNames).onChange(async (v) => {
-          s.extraNames = v;
-          await plugin.saveSettings();
-        });
+        a.setPlaceholder("Артуриус, Эльдория")
+          .setValue(s.extraNames)
+          .onChange(async (v) => {
+            s.extraNames = v;
+            await plugin.saveSettings();
+          });
         a.inputEl.rows = 3;
       });
-    new Setting(containerEl).setName(t("ling.distance")).setDesc(t("ling.distanceDesc")).addSlider((sl) =>
-      sl.setLimits(1, 2, 1).setValue(s.maxDistance).setDynamicTooltip().onChange(async (v) => {
-        s.maxDistance = v;
-        await plugin.saveSettings();
-      }),
-    );
+    new Setting(containerEl)
+      .setName(t("ling.distance"))
+      .setDesc(t("ling.distanceDesc"))
+      .addSlider((sl) =>
+        sl
+          .setLimits(1, 2, 1)
+          .setValue(s.maxDistance)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            s.maxDistance = v;
+            await plugin.saveSettings();
+          }),
+      );
     new Setting(containerEl)
       .setName(t("ling.capitalized"))
       .setDesc(t("ling.capitalizedDesc"))
@@ -388,18 +437,24 @@ export class LinguoModule extends Module {
       .setName(t("ling.yoExtra"))
       .setDesc(t("ling.yoExtraDesc"))
       .addTextArea((a) => {
-        a.setPlaceholder("Лёвушка, Алёнушка").setValue(s.yoExtra).onChange(async (v) => {
-          s.yoExtra = v;
-          await plugin.saveSettings();
-        });
+        a.setPlaceholder("Лёвушка, Алёнушка")
+          .setValue(s.yoExtra)
+          .onChange(async (v) => {
+            s.yoExtra = v;
+            await plugin.saveSettings();
+          });
         a.inputEl.rows = 2;
       });
 
     new Setting(containerEl).setName(t("common.intensity")).addSlider((sl) =>
-      sl.setLimits(0.1, 0.8, 0.05).setValue(s.opacity).setDynamicTooltip().onChange(async (v) => {
-        s.opacity = v;
-        await plugin.saveSettings();
-      }),
+      sl
+        .setLimits(0.1, 0.8, 0.05)
+        .setValue(s.opacity)
+        .setDynamicTooltip()
+        .onChange(async (v) => {
+          s.opacity = v;
+          await plugin.saveSettings();
+        }),
     );
     const color = (name: string, key: "colorMixed" | "colorNames" | "colorYo") =>
       new Setting(containerEl).setName(name).addColorPicker((c) =>
@@ -431,4 +486,3 @@ export class LinguoModule extends Module {
       );
   }
 }
-

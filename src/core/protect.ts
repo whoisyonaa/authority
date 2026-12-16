@@ -96,7 +96,10 @@ export function findProtected(text: string, o: ProtectOptions): Range[] {
     add(/\]\(((?:[^()\n]|\([^()\n]*\))*)\)/g, (m) => [m.index + 1, m.index + m[0].length]);
     add(/^\[[^\]\n]+\]:[ \t]*\S+.*$/gm); // reference definitions
     add(/\b(?:https?:\/\/|www\.)[^\s<>"'\])]+/g);
-    add(/[\w.+-]+@[\w-]+\.[\w.-]+/g);
+    if (work.includes("@")) {
+      // Anchoring each potential address avoids quadratic retries on long runs.
+      add(/(^|[^\w.+-])[\w.+-]+@[\w-]+\.[\w.-]+/g, m => [m.index + m[1].length, m.index + m[0].length]);
+    }
     add(/<\/?[A-Za-z][^>\n]*>/g); // html tags and autolinks
   }
 
@@ -128,6 +131,12 @@ const CLOSE = "\uE001";
 
 /** Replaces protected ranges with short markers, so rules can run on plain text safely. */
 export function maskRanges(text: string, ranges: Range[]): { masked: string; segments: string[] } {
+  // Literal marker-shaped text must survive the round trip, too.
+  const escapes: Range[] = [];
+  const marker = /\uE000\d+\uE001/g;
+  let hit: RegExpExecArray | null;
+  while ((hit = marker.exec(text))) escapes.push([hit.index, hit.index + hit[0].length]);
+  if (escapes.length) ranges = mergeRanges([...ranges, ...escapes]);
   const segments: string[] = [];
   const parts: string[] = [];
   let last = 0;
@@ -141,5 +150,10 @@ export function maskRanges(text: string, ranges: Range[]): { masked: string; seg
 }
 
 export function unmask(masked: string, segments: string[]): string {
-  return masked.replace(/\uE000(\d+)\uE001/g, (_, index: string) => segments[Number(index)] ?? "");
+  return masked.replace(/\uE000(\d+)\uE001/g, (_, index: string) => segments[Number(index)] ?? _);
+}
+
+/** A selection missing the delimiters of a protected region must not be transformed in isolation. */
+export function splitsProtected(text:string,from:number,to:number,options:ProtectOptions):boolean {
+  return findProtected(text,options).some(([a,b])=>a<to && b>from && (a<from || b>to));
 }

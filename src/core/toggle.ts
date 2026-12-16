@@ -45,6 +45,7 @@ export class QuickToggle {
       this.ribbon = null;
     }
     this.ribbon?.toggleClass("authority-ribbon-on", this.o.isActive());
+    this.ribbon?.setAttr("aria-pressed", String(this.o.isActive()));
     this.ribbon?.setAttr("aria-label", t(this.o.title));
   }
 

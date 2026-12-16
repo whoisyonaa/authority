@@ -1,9 +1,8 @@
 export const en = {
   "mod.tautology.name": "Repeat checker",
-  "mod.tautology.desc": "Highlights repeated and related words that stand too close together, and filler words.",
+  "mod.tautology.desc": "Nearby repeats, related words and fillers.",
   "cmd.tautologyToggle": "Repeat checker: toggle highlighting",
   "taut.toggled": "repeat highlighting is {state}.",
-  "taut.intro": "While writing, switch the highlight on from the ribbon, the command palette or a hotkey. The file itself never changes.",
   "taut.active": "Highlighting is on",
   "taut.activeDesc": "The same switch as the ribbon button.",
   "taut.radius": "Search radius",
@@ -29,10 +28,9 @@ export const en = {
 
 export const ru: Record<keyof typeof en, string> = {
   "mod.tautology.name": "Детектор повторов",
-  "mod.tautology.desc": "Подсвечивает одинаковые и однокоренные слова, стоящие слишком близко, и слова-паразиты.",
+  "mod.tautology.desc": "Повторы, однокоренные слова и слова-паразиты.",
   "cmd.tautologyToggle": "Детектор повторов: включить или выключить подсветку",
   "taut.toggled": "подсветка повторов: {state}.",
-  "taut.intro": "Во время письма включайте подсветку кнопкой на боковой панели, из палитры команд или горячей клавишей. Сам файл не меняется.",
   "taut.active": "Подсветка включена",
   "taut.activeDesc": "Тот же переключатель, что и кнопка на боковой панели.",
   "taut.radius": "Радиус поиска",

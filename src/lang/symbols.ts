@@ -1,7 +1,6 @@
 export const en = {
   "mod.symbols.name": "Auto-symbols",
-  "mod.symbols.desc": "Shows a flag, emblem or icon next to chosen words. The text of your notes never changes.",
-  "sym.intro": "Build a dictionary: a word (or several) and the picture that goes with it. The picture is only displayed, it is never written into the note.",
+  "mod.symbols.desc": "Show images next to terms without changing the text.",
   "sym.dictionary": "Dictionary",
   "sym.dictionaryDesc": "Add entries one by one, or edit the whole dictionary as text (handy on a phone).",
   "sym.add": "Add entry",
@@ -41,12 +40,14 @@ export const en = {
   "sym.sourceDesc": "Live Preview and reading view always show symbols.",
   "sym.reading": "Show in reading view",
   "sym.readingDesc": "Also covers tables, callouts and previews.",
+  "sym.lineInvalid": "Check line {n}. Dictionary not saved.",
+  "sym.deletePrompt": "Remove {terms} from the dictionary?",
+  "sym.clear": "Remove all dictionary entries?",
 } as const;
 
 export const ru: Record<keyof typeof en, string> = {
   "mod.symbols.name": "Автосимволика",
-  "mod.symbols.desc": "Показывает флаг, герб или значок рядом с выбранными словами. Текст заметок не меняется.",
-  "sym.intro": "Составьте словарь: слово (или несколько) и картинка к нему. Картинка только отображается и никогда не записывается в заметку.",
+  "mod.symbols.desc": "Значки рядом со словами без изменения текста.",
   "sym.dictionary": "Словарь",
   "sym.dictionaryDesc": "Добавляйте записи по одной или правьте весь словарь как текст (удобно на телефоне).",
   "sym.add": "Добавить запись",
@@ -86,4 +87,7 @@ export const ru: Record<keyof typeof en, string> = {
   "sym.sourceDesc": "В режиме предпросмотра и чтения символы показываются всегда.",
   "sym.reading": "Показывать в режиме чтения",
   "sym.readingDesc": "Работает и в таблицах, выносках и всплывающих окнах.",
+  "sym.lineInvalid": "Проверьте строку {n}. Словарь не сохранён.",
+  "sym.deletePrompt": "Удалить «{terms}» из словаря?",
+  "sym.clear": "Удалить все записи словаря?",
 };

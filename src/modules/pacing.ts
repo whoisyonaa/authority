@@ -97,7 +97,6 @@ export class PacingModule extends Module {
   renderSettings(containerEl: HTMLElement): void {
     const { plugin } = this;
     const s = plugin.settings.pacing;
-    containerEl.createEl("p", { cls: "setting-item-description", text: t("pace.intro") });
 
     new Setting(containerEl)
       .setName(t("pace.active"))

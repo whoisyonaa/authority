@@ -1,7 +1,7 @@
 {
   "id": "authority",
   "name": "Authority",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minAppVersion": "1.4.10",
   "description": "A toolkit for fiction writers: typography, repeat detector, writing tracker, name consistency, pacing view and more.",
   "author": "whoisyona",

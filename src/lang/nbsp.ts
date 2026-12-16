@@ -1,9 +1,8 @@
 export const en = {
-  "mod.nbsp.name": "Slopspace exterminator",
-  "mod.nbsp.desc": "Replaces non-breaking spaces with ordinary ones, in one note or in the whole vault.",
+  "mod.nbsp.name": "Space cleanup",
+  "mod.nbsp.desc": "Normalize spaces in one or more notes.",
   "cmd.nbspNote": "Replace non-breaking spaces in this note (or selection)",
   "cmd.nbspVault": "Replace non-breaking spaces in the whole vault",
-  "nbsp.intro": "Non-breaking spaces look like normal ones, but they sneak in from copy-paste and break search and word wrapping. Code, links, properties and formulas are never touched.",
   "nbsp.none": "no odd spaces found.",
   "nbsp.fixed": "{n} replaced.",
   "nbsp.nbsp": "Non-breaking space",
@@ -27,11 +26,10 @@ export const en = {
 } as const;
 
 export const ru: Record<keyof typeof en, string> = {
-  "mod.nbsp.name": "Экстерминатор слопспейса",
-  "mod.nbsp.desc": "Заменяет неразрывные пробелы на обычные: в одной заметке или во всём хранилище.",
+  "mod.nbsp.name": "Очистка пробелов",
+  "mod.nbsp.desc": "Замена пробелов в заметке или хранилище.",
   "cmd.nbspNote": "Заменить неразрывные пробелы в этой заметке (или выделении)",
   "cmd.nbspVault": "Заменить неразрывные пробелы во всём хранилище",
-  "nbsp.intro": "Неразрывные пробелы выглядят как обычные, но попадают в текст при копировании и ломают поиск и переносы строк. Код, ссылки, свойства и формулы не затрагиваются.",
   "nbsp.none": "странных пробелов не найдено.",
   "nbsp.fixed": "заменено: {n}.",
   "nbsp.nbsp": "Неразрывный пробел",

@@ -123,7 +123,7 @@ export class TautologyModule extends Module {
         let m: RegExpExecArray | null;
         while ((m = re.exec(ctx.text)) !== null) {
           if (isWordChar(ctx.text[m.index - 1])) {
-            re.lastIndex = m.index + 1;
+            re.lastIndex = m.index + ((m[0].codePointAt(0) ?? 0) > 0xffff ? 2 : 1);
             continue;
           }
           const from = ctx.from + m.index;
@@ -136,7 +136,6 @@ export class TautologyModule extends Module {
   renderSettings(containerEl: HTMLElement, redraw: () => void): void {
     const { plugin } = this;
     const s = plugin.settings.tautology;
-    containerEl.createEl("p", { cls: "setting-item-description", text: t("taut.intro") });
 
     new Setting(containerEl)
       .setName(t("taut.active"))

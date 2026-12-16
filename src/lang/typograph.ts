@@ -1,9 +1,8 @@
 export const en = {
   "mod.typograph.name": "Typographer",
-  "mod.typograph.desc": "Polishes text: proper quotes, dashes, spaces and punctuation. You choose the rules.",
+  "mod.typograph.desc": "Quotes, dashes, spaces and punctuation.",
   "cmd.typographNote": "Typographer: polish this note (or selection)",
   "cmd.typographMany": "Typographer: polish several notes…",
-  "typo.intro": "Tick only the rules you want. Code, links, properties and formulas are never touched.",
   "typo.none": "nothing to polish.",
   "typo.quoteStyle": "Quote style",
   "typo.quoteStyleDesc": "Automatic picks Russian «guillemets» for Cyrillic text and English “curly quotes” for Latin text.",
@@ -58,10 +57,9 @@ export const en = {
 
 export const ru: Record<keyof typeof en, string> = {
   "mod.typograph.name": "Типограф",
-  "mod.typograph.desc": "Шлифует текст: правильные кавычки, тире, пробелы и знаки препинания. Правила выбираете вы.",
+  "mod.typograph.desc": "Кавычки, тире, пробелы и пунктуация.",
   "cmd.typographNote": "Типограф: обработать эту заметку (или выделение)",
   "cmd.typographMany": "Типограф: обработать несколько заметок…",
-  "typo.intro": "Отметьте только нужные правила. Код, ссылки, свойства и формулы не затрагиваются.",
   "typo.none": "обрабатывать нечего.",
   "typo.quoteStyle": "Стиль кавычек",
   "typo.quoteStyleDesc": "«Автоматически» ставит «ёлочки» для кириллицы и “лапки” для латиницы.",

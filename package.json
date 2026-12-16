@@ -1,23 +1,29 @@
 {
   "name": "authority",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A modular toolkit for fiction writers in Obsidian.",
   "main": "main.js",
   "private": true,
   "author": "whoisyona",
   "scripts": {
     "dev": "node esbuild.config.mjs",
-    "build": "tsc --noEmit && node esbuild.config.mjs production"
+    "build": "tsc --noEmit && node esbuild.config.mjs production",
+    "lint": "eslint src tests",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p tests/tsconfig.json && node tests/run.mjs",
+    "check": "npm run lint && npm test && npm run build"
   },
   "license": "MIT",
   "devDependencies": {
     "@codemirror/language": "^6.13.1",
-    "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.43.13",
     "@lezer/common": "^1.5.7",
     "@types/node": "^22.0.0",
     "esbuild": "^0.25.0",
-    "obsidian": "latest",
-    "typescript": "^5.9.0"
+    "eslint": "10.17.0",
+    "obsidian": "1.16.0",
+    "typescript": "^5.9.0",
+    "typescript-eslint": "8.76.0"
   }
 }

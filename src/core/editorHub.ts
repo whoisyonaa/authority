@@ -3,6 +3,8 @@ import { syntaxTree } from "@codemirror/language";
 import { Decoration, DecorationSet, EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";
 import { editorLivePreviewField } from "obsidian";
 import { LETTERS_RE } from "./text";
+import { mergeRanges } from "./protect";
+import { bodyStart } from "./editing";
 
 /** Dispatched to every editor to make the hub rebuild its decorations. */
 export const refreshEffect = StateEffect.define<null>();
@@ -31,7 +33,7 @@ export interface Decorator {
 }
 
 const MARGIN = 1200;
-const MAX_WINDOW = 150000;
+const MAX_WINDOW = 60000;
 const MAX_DECORATIONS = 4000;
 const PROTECTED_NODE = /code|frontmatter|math|url|comment|hmd-escape/i;
 
@@ -49,7 +51,19 @@ export class EditorHub {
     this.refresh();
   }
 
+  private scheduled = false;
+
+  // Several modules can change in a single turn (language, settings, startup).
   refresh(): void {
+    if (this.scheduled || !this.views.size) return;
+    this.scheduled = true;
+    queueMicrotask(() => {
+      this.scheduled = false;
+      this.flush();
+    });
+  }
+
+  private flush(): void {
     for (const view of this.views) {
       try {
         view.dispatch({ effects: refreshEffect.of(null) });
@@ -60,7 +74,7 @@ export class EditorHub {
   }
 
   extension(): Extension {
-    const hub = this;
+    const { views, decorators } = this;
     return ViewPlugin.fromClass(
       class {
         decorations: DecorationSet = Decoration.none;
@@ -68,7 +82,7 @@ export class EditorHub {
 
         constructor(view: EditorView) {
           this.view = view;
-          hub.views.add(view);
+          views.add(view);
           this.decorations = this.compute(view);
         }
 
@@ -78,14 +92,14 @@ export class EditorHub {
         }
 
         destroy(): void {
-          hub.views.delete(this.view);
+          views.delete(this.view);
         }
 
         compute(view: EditorView): DecorationSet {
-          if (!hub.decorators.size) return Decoration.none;
+          if (!decorators.size) return Decoration.none;
           const ctx = buildContext(view);
           const out: Range<Decoration>[] = [];
-          for (const decorator of hub.decorators.values()) {
+          for (const decorator of decorators.values()) {
             try {
               decorator.build(ctx, out);
             } catch (error) {
@@ -104,14 +118,21 @@ export class EditorHub {
 function buildContext(view: EditorView): WindowContext {
   const { state } = view;
   const doc = state.doc;
-  let from = Math.max(0, view.viewport.from - MARGIN);
+  // A single unwrapped paragraph or a large fold may span the entire book.
+  // Never undo the cap when aligning the editor window to line boundaries.
+  const visible = view.visibleRanges[0] ?? view.viewport;
+  let from = Math.max(0, visible.from - MARGIN);
   let to = Math.min(doc.length, view.viewport.to + MARGIN);
   if (to - from > MAX_WINDOW) {
-    from = view.viewport.from;
-    to = view.viewport.to;
+    to = Math.min(doc.length, from + MAX_WINDOW);
   }
-  from = doc.lineAt(from).from;
-  to = doc.lineAt(to).to;
+  // Align in the margin instead of materialising the entire surrounding lines.
+  if (from) from += doc.sliceString(from, visible.from).indexOf("\n") + 1;
+  if (to < doc.length) {
+    const end = Math.max(from, to - MARGIN);
+    const last = doc.sliceString(end, to).lastIndexOf("\n");
+    if (last >= 0) to = end + last;
+  }
   const text = doc.sliceString(from, to);
 
   // Protected ranges from the editor's own syntax tree, plus the frontmatter found by hand.
@@ -127,15 +148,9 @@ function buildContext(view: EditorView): WindowContext {
       return undefined;
     },
   });
-  if (doc.lines > 1 && doc.line(1).text.trim() === "---") {
-    for (let i = 2; i <= Math.min(doc.lines, 300); i++) {
-      if (doc.line(i).text.trim() === "---") {
-        ranges.push([0, doc.line(i).to]);
-        break;
-      }
-    }
-  }
-  ranges.sort((a, b) => a[0] - b[0]);
+  const yaml = bodyStart(doc);
+  if (yaml > 0) ranges.push([0, yaml]);
+  const protectedRanges = mergeRanges(ranges);
 
   let tokens: Token[] | null = null;
   return {
@@ -145,10 +160,14 @@ function buildContext(view: EditorView): WindowContext {
     text,
     livePreview: state.field(editorLivePreviewField, false) ?? false,
     isProtected(pos: number): boolean {
-      // Few ranges, so a plain scan is fine.
-      for (const [a, b] of ranges) {
-        if (a > pos) break;
-        if (pos >= a && pos < b) return true;
+      let lo = 0;
+      let hi = protectedRanges.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const [a, b] = protectedRanges[mid];
+        if (pos < a) hi = mid;
+        else if (pos >= b) lo = mid + 1;
+        else return true;
       }
       return false;
     },

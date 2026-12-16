@@ -3,7 +3,7 @@ import { Module } from "../core/module";
 import { runBatch } from "../core/batch";
 import { ProtectOptions, findProtected, maskRanges, unmask } from "../core/protect";
 import { dominantScript } from "../core/text";
-import { applyTextToEditor, filesInFolder, folderOptions } from "../core/ui";
+import { protectedSelection, applyTextToEditor, labelControls, filesInFolder, folderOptions } from "../core/ui";
 import { TextKey, t, tp } from "../i18n";
 import type { AuthoritySettings, ModuleId } from "../settings";
 
@@ -135,6 +135,7 @@ export class TypographModule extends Module {
       editorCheckCallback: (checking, editor) => {
         if (!this.enabled) return false;
         if (checking) return true;
+        if (protectedSelection(editor,this.plugin.settings.protect)) return true;
         const selection = editor.getSelection();
         const result = this.run(selection || editor.getValue());
         if (!result.total) {
@@ -186,7 +187,6 @@ export class TypographModule extends Module {
   renderSettings(containerEl: HTMLElement): void {
     const { plugin } = this;
     const o = plugin.settings.typograph;
-    containerEl.createEl("p", { cls: "setting-item-description", text: t("typo.intro") });
 
     new Setting(containerEl)
       .setName(t("typo.quoteStyle"))
@@ -244,10 +244,11 @@ class ScopeModal extends Modal {
   private deep = true;
 
   constructor(private readonly module: TypographModule) {
-    super(module["app"]);
+    super(module.host.app);
   }
 
   onOpen(): void {
+    this.contentEl.addClass("authority-dialog");
     this.titleEl.setText(t("typo.scopeTitle"));
     new Setting(this.contentEl).setName(t("typo.scopeFolder")).addDropdown((d) =>
       d.addOptions(folderOptions(this.app)).setValue("").onChange((v) => (this.folder = v)),
@@ -264,6 +265,7 @@ class ScopeModal extends Modal {
             void this.module.runOn(this.folder, this.deep);
           }),
       );
+    labelControls(this.contentEl);
   }
 
   onClose(): void {

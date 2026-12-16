@@ -1,9 +1,8 @@
 export const en = {
   "mod.pacing.name": "Pacing view",
-  "mod.pacing.desc": "Colours sentences by length, so the rhythm of a scene is visible at a glance.",
+  "mod.pacing.desc": "Highlight short and long sentences.",
   "cmd.pacingToggle": "Pacing view: toggle highlighting",
   "pace.toggled": "pacing view is {state}.",
-  "pace.intro": "A quick view mode: short, medium and long sentences get different colours. The file itself never changes.",
   "pace.active": "Pacing view is on",
   "pace.activeDesc": "The same switch as the ribbon button.",
   "pace.shortMax": "Short sentences",
@@ -19,10 +18,9 @@ export const en = {
 
 export const ru: Record<keyof typeof en, string> = {
   "mod.pacing.name": "Ритм предложений",
-  "mod.pacing.desc": "Окрашивает предложения по длине, чтобы ритм сцены был виден с первого взгляда.",
+  "mod.pacing.desc": "Подсветка по длине предложений.",
   "cmd.pacingToggle": "Ритм предложений: включить или выключить подсветку",
   "pace.toggled": "ритм предложений: {state}.",
-  "pace.intro": "Быстрый режим просмотра: короткие, средние и длинные предложения получают разные цвета. Сам файл не меняется.",
   "pace.active": "Подсветка ритма включена",
   "pace.activeDesc": "Тот же переключатель, что и кнопка на боковой панели.",
   "pace.shortMax": "Короткие предложения",

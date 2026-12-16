@@ -1,49 +1,170 @@
-import { ItemView, MarkdownView, Modal, Setting, WorkspaceLeaf, setIcon } from "obsidian";
-import { analyzeNote } from "../core/balance";
-import { Summary, addDays, addMonths, daysInMonth, diffDays, level, startOfWeek } from "../core/stats";
+import { ItemView, MarkdownView, Modal, Setting, WorkspaceLeaf } from "obsidian";
+import { analyzeDeferred, analyzeNote, NoteStats } from "../core/balance";
+import { addDays, addMonths, daysInMonth, emptyDay, level, metricOf, startOfWeek, weekday } from "../core/stats";
+import { iconButton, labelControls } from "../core/ui";
 import { currentLang, t, tp } from "../i18n";
+import { bars, choice, figure, fmt, labelDate, line, progress, quantity, signed } from "./charts";
 import type { TrackerModule } from "./tracker";
+import type { TrackerGoals } from "../settings";
 
 export const VIEW_TYPE = "authority-panel";
+const tabs = ["today", "history", "note"] as const;
+type Tab = (typeof tabs)[number];
+const monthTitle = (ym: string) => labelDate(ym + "-01", { month: "long", year: "numeric" });
+const monthShort = (ym: string) => labelDate(ym + "-01", { month: "short" });
+const clock = (hour: number) => String(hour).padStart(2, "0") + ":00";
+const monthEnd = (ym: string) => ym + "-" + daysInMonth(ym);
+const dayLabel = (date: string) => labelDate(date, { weekday: "short", day: "numeric", month: "long" });
 
-const fmt = (n: number): string => Math.round(n).toLocaleString(currentLang());
-
-function monthTitle(ym: string): string {
-  const [y, m] = ym.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(currentLang(), { month: "long", year: "numeric", timeZone: "UTC" });
+function action(root: HTMLElement, label: string, click: () => void, cls = "authority-link"): HTMLButtonElement {
+  const button = root.createEl("button", { text: label, cls, attr: { type: "button" } });
+  button.addEventListener("click", click);
+  return button;
 }
 
-function shortMonth(ym: string): string {
-  const [y, m] = ym.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString(currentLang(), { month: "short", timeZone: "UTC" });
+function noteContent(root: HTMLElement, note: NoteStats): void {
+  if (!note.charsNoSpaces) {
+    root.createEl("p", { text: t("panel.noText"), cls: "authority-muted" });
+    return;
+  }
+  figure(root, "words", note.words);
+  line(
+    root,
+    t("panel.readingTime"),
+    note.readingMinutes < 1 ? t("panel.lessMinute") : t("panel.minutes", { n: fmt(note.readingMinutes) }),
+  );
+  line(root, t("panel.noteChars"), fmt(note.charsAll));
+  line(root, t("panel.noteCharsNoSpaces"), fmt(note.charsNoSpaces));
+  const total = note.dialogueWords + note.descriptionWords;
+  if (total) {
+    root.createEl("h3", { text: t("panel.rhythm") });
+    const pct = Math.round((100 * note.dialogueWords) / total);
+    const head = root.createDiv({ cls: "authority-pair" });
+    head.createSpan({ text: t("panel.dialogue", { pct }) });
+    head.createSpan({ text: t("panel.description", { pct: 100 - pct }) });
+    const bar = root.createDiv({ cls: "authority-balance", attr: { "aria-hidden": "true" } });
+    bar.createDiv().style.setProperty("--authority-width", pct + "%");
+    root.createEl("p", {
+      cls: "authority-muted",
+      text: t("panel.balanceLines", { d: note.dialogueLines, p: note.descriptionLines }),
+    });
+  }
+  if (note.sentences) {
+    root.createEl("h3", { text: t("panel.prose") });
+    line(root, t("panel.sentenceCount"), fmt(note.sentences));
+    line(root, t("panel.sentenceAvg"), note.avgSentence.toLocaleString(currentLang(), { maximumFractionDigits: 1 }));
+    line(root, t("panel.sentenceMax"), fmt(note.longestSentence));
+  }
 }
 
-function statCard(parent: HTMLElement, value: string, label: string, cls = ""): HTMLElement {
-  const card = parent.createDiv({ cls: `authority-card ${cls}` });
-  card.createDiv({ cls: "authority-card-value", text: value });
-  card.createDiv({ cls: "authority-card-label", text: label });
-  return card;
+function showNote(root: HTMLElement, tracker: TrackerModule, body: string): void {
+  const s = tracker.host.settings.tracker;
+  const options = { wpm: s.readingWpm, hyphenIsDialogue: s.dashIsDialogue };
+  if (body.length < 65536) {
+    noteContent(root, analyzeNote(body, options));
+    return;
+  }
+  const pending = root.createEl("p", { cls: "authority-muted", text: t("panel.loading"), attr: { role: "status" } });
+  void analyzeDeferred(body, options, () => pending.isConnected && root.contains(pending) && tracker.enabled).then((stats) => {
+    if (!stats || !pending.isConnected || !root.contains(pending)) return;
+    pending.remove();
+    noteContent(root, stats);
+  });
 }
 
-function progress(parent: HTMLElement, label: string, value: number, goal: number): void {
-  const row = parent.createDiv({ cls: "authority-goal" });
-  const head = row.createDiv({ cls: "authority-goal-head" });
-  head.createSpan({ text: label });
-  head.createSpan({ cls: "authority-goal-nums", text: `${fmt(value)} / ${fmt(goal)}` });
-  const bar = row.createDiv({ cls: "authority-bar" });
-  const fill = bar.createDiv({ cls: "authority-bar-fill" });
-  fill.style.width = `${Math.min(100, (value / goal) * 100)}%`;
-  if (value >= goal) fill.addClass("is-done");
+export class PassageModal extends Modal {
+  constructor(
+    private tracker: TrackerModule,
+    private source: string,
+    private selection: boolean,
+  ) {
+    super(tracker.host.app);
+  }
+  onOpen(): void {
+    this.titleEl.setText(t(this.selection ? "panel.selection" : "panel.fullNote"));
+    this.contentEl.addClass("authority-dialog", "authority-reader");
+    showNote(this.contentEl, this.tracker, this.source);
+    this.source = "";
+  }
+  onClose(): void {
+    this.contentEl.empty();
+  }
 }
 
-/** The writing panel: today, goals, streak, heatmap, statistics and a summary of the open note. */
+class GoalsModal extends Modal {
+  constructor(private tracker: TrackerModule) {
+    super(tracker.host.app);
+  }
+  onOpen(): void {
+    const { contentEl, tracker } = this;
+    this.titleEl.setText(t("panel.goals"));
+    contentEl.addClass("authority-dialog", "authority-goals");
+    const goal = tracker.host.settings.tracker.goals;
+    const fields = new Map<keyof TrackerGoals, HTMLInputElement>();
+    for (const [key, name] of [
+      ["daily", "tracker.goalDaily"],
+      ["weekly", "tracker.goalWeekly"],
+      ["monthly", "tracker.goalMonthly"],
+      ["yearly", "tracker.goalYearly"],
+    ] as const) {
+      new Setting(contentEl).setName(t(name)).addText((text) => {
+        const input = text.inputEl;
+        input.type = "number";
+        input.inputMode = "numeric";
+        input.min = "0";
+        input.step = "1";
+        input.value = String(goal[key]);
+        fields.set(key, input);
+      });
+    }
+    const help = contentEl.createEl("p", { cls: "authority-muted", text: t("tracker.goalDesc"), attr: { role: "status" } });
+    const save = async () => {
+      const next = { ...goal };
+      for (const [key, input] of fields) {
+        const num = input.valueAsNumber;
+        if (!Number.isSafeInteger(num) || num < 0) {
+          help.setText(t("panel.goalInvalid"));
+          input.focus();
+          return;
+        }
+        next[key] = num;
+      }
+      // Preserve references held by native settings controls.
+      Object.assign(goal, next);
+      await tracker.host.saveSettings();
+      this.close();
+    };
+    new Setting(contentEl)
+      .addButton((b) => b.setButtonText(t("common.cancel")).onClick(() => this.close()))
+      .addButton((b) => b.setButtonText(t("common.save")).setCta().onClick(save));
+    for (const input of fields.values())
+      input.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          void save();
+        }
+      });
+    labelControls(contentEl);
+    fields.get("daily")?.select();
+  }
+  onClose(): void {
+    this.contentEl.empty();
+  }
+}
+
+let viewId = 0;
 export class TrackerView extends ItemView {
-  private unsubscribe: (() => void) | null = null;
-  private heatYear = "last";
-  private hoursRange: "30" | "90" | "all" = "30";
-  private slowTimer = 0;
+  private readonly uid = `authority-${++viewId}`;
+  private active: Tab = "today";
+  private detailsOpen = false;
+  private period = "month";
+  private calendar = "last";
+  private range = "30";
+  private body!: HTMLElement;
+  private unsubscribe?: () => void;
+  private timer = 0;
   private noteTimer = 0;
-  private sections!: Record<"today" | "goals" | "heat" | "periods" | "hours" | "note", HTMLElement>;
+  private nav!: HTMLElement;
 
   constructor(
     leaf: WorkspaceLeaf,
@@ -51,7 +172,6 @@ export class TrackerView extends ItemView {
   ) {
     super(leaf);
   }
-
   getViewType(): string {
     return VIEW_TYPE;
   }
@@ -63,397 +183,404 @@ export class TrackerView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
-    this.contentEl.empty();
-    this.contentEl.addClass("authority-panel");
+    this.contentEl.addClass("authority-panel", "authority-reader");
     this.build();
-    this.renderAll();
-
     this.unsubscribe = this.tracker.subscribe(() => {
-      this.renderToday();
-      this.renderGoals();
-      // The big charts change slowly. Redraw them now and then, not on every keystroke.
-      if (!this.slowTimer) this.slowTimer = window.setTimeout(() => {
-        this.slowTimer = 0;
-        this.renderHeat();
-        this.renderPeriods();
-        this.renderHours();
-      }, 8000);
+      if (this.timer || this.active === "note") return;
+      const delay = this.active === "history" && !this.body.querySelector(".authority-muted") ? 2500 : 0;
+      this.timer = window.setTimeout(() => {
+        this.timer = 0;
+        this.paint();
+      }, delay);
     });
+    this.registerEvent(this.app.workspace.on("file-open", () => this.scheduleNote()));
     this.registerEvent(this.app.workspace.on("active-leaf-change", () => this.scheduleNote()));
     this.registerEvent(this.app.workspace.on("editor-change", () => this.scheduleNote()));
-    this.registerEvent(this.tracker.host.bus.on("language", () => this.renderAll()));
+    this.registerEvent(this.tracker.host.bus.on("language", () => this.build()));
+    this.registerEvent(this.tracker.host.bus.on("selection", () => this.scheduleNote()));
+    this.registerEvent(this.tracker.host.bus.on("reading", () => this.scheduleNote()));
   }
 
   async onClose(): Promise<void> {
     this.unsubscribe?.();
-    window.clearTimeout(this.slowTimer);
+    window.clearTimeout(this.timer);
     window.clearTimeout(this.noteTimer);
+    this.contentEl.empty();
   }
 
   private build(): void {
-    const root = this.contentEl;
-    const head = root.createDiv({ cls: "authority-panel-head" });
-    head.createEl("h3", { text: t("panel.title") });
-
-    const make = (key: keyof typeof this.sections, title: () => string, collapsible: boolean) => {
-      const wrap = collapsible ? root.createEl("details", { cls: "authority-section" }) : root.createDiv({ cls: "authority-section" });
-      if (collapsible) {
-        (wrap as HTMLDetailsElement).open = true;
-        wrap.createEl("summary", { text: title() });
-      }
-      const body = wrap.createDiv({ cls: "authority-section-body" });
-      this.sections = { ...(this.sections ?? {}), [key]: body } as typeof this.sections;
-    };
-    make("today", () => "", false);
-    make("goals", () => "", false);
-    make("heat", () => t("panel.heatmap"), true);
-    make("periods", () => t("panel.periods"), true);
-    make("hours", () => t("panel.hours"), true);
-    make("note", () => t("panel.note"), true);
-  }
-
-  private renderAll(): void {
-    // Section titles are fixed text, so a language change rebuilds the skeleton too.
     this.contentEl.empty();
-    this.build();
-    this.renderToday();
-    this.renderGoals();
-    this.renderHeat();
-    this.renderPeriods();
-    this.renderHours();
-    this.renderNote();
-  }
-
-  // ------------------------------------------------------------ today
-
-  private renderToday(): void {
-    const el = this.sections.today;
-    el.empty();
-    if (!this.tracker.ready) {
-      el.createDiv({ cls: "authority-empty", text: t("panel.loading") });
-      return;
-    }
-    const key = this.tracker.todayKey();
-    const day = this.tracker.stats.days[key] ?? { w: 0, wd: 0, c: 0, cd: 0, ev: 0, cr: 0, ed: 0 };
-    const s = this.tracker.host.settings.tracker;
-    const streak = this.tracker.streak();
-
-    const chips = el.createDiv({ cls: "authority-chipsrow" });
-    const streakChip = chips.createDiv({ cls: "authority-streak" });
-    setIcon(streakChip.createSpan({ cls: "authority-streak-icon" }), "flame");
-    streakChip.createSpan({ text: tp("unit.days", streak.streak) });
-    streakChip.setAttr("aria-label", t("panel.streakTip", { best: streak.best }));
-    if (s.maxFreezes > 0) {
-      const freeze = chips.createDiv({ cls: "authority-freeze" });
-      setIcon(freeze.createSpan({ cls: "authority-streak-icon" }), "snowflake");
-      freeze.createSpan({ text: String(streak.freezes) });
-      freeze.setAttr("aria-label", t("panel.freezeTip"));
-    }
-    if (this.tracker.isOff(key)) chips.createDiv({ cls: "authority-dayoff", text: t("panel.dayOff") });
-
-    if (!streak.todayDone && streak.streak > 0 && !this.tracker.isOff(key)) {
-      el.createDiv({ cls: "authority-hint", text: t("panel.keepStreak", { n: fmt(streak.remaining), unit: this.tracker.metric() === "words" ? t("tracker.unitWords") : t("tracker.unitChars") }) });
-    }
-
-    const cards = el.createDiv({ cls: "authority-cards" });
-    statCard(cards, fmt(day.w), t("panel.wordsWritten"));
-    statCard(cards, (day.w - day.wd >= 0 ? "+" : "") + fmt(day.w - day.wd), t("panel.netWords"));
-    statCard(cards, fmt(day.c), t("panel.charsWritten"));
-    statCard(cards, fmt(day.ev), t("panel.editVolume"));
-    statCard(cards, fmt(day.ed), t("panel.notesChanged"));
-    statCard(cards, fmt(day.cr), t("panel.notesCreated"));
-  }
-
-  // ------------------------------------------------------------ goals
-
-  private renderGoals(): void {
-    const el = this.sections.goals;
-    el.empty();
-    if (!this.tracker.ready) return;
-    const s = this.tracker.host.settings.tracker;
-    const metric = this.tracker.metric();
-    const today = this.tracker.todayKey();
-    const value = (from: string, to: string) => {
-      const sum = this.tracker.summary(from, to);
-      return metric === "words" ? sum.w : sum.c;
-    };
-    const ym = today.slice(0, 7);
-    const weekStart = startOfWeek(today, s.weekStartsMonday);
-
-    const rows: [string, number, number][] = [];
-    if (s.goals.daily > 0) rows.push([t("panel.goalToday"), this.tracker.todayValue(), s.goals.daily]);
-    if (s.goals.weekly > 0) rows.push([t("panel.goalWeek"), value(weekStart, addDays(weekStart, 6)), s.goals.weekly]);
-    if (s.goals.monthly > 0) rows.push([t("panel.goalMonth"), value(`${ym}-01`, `${ym}-31`), s.goals.monthly]);
-    if (s.goals.yearly > 0) rows.push([t("panel.goalYear"), value(`${today.slice(0, 4)}-01-01`, `${today.slice(0, 4)}-12-31`), s.goals.yearly]);
-
-    if (!rows.length) {
-      el.createDiv({ cls: "authority-hint", text: t("panel.noGoals") });
-      return;
-    }
-    for (const [label, v, goal] of rows) progress(el, label, v, goal);
-  }
-
-  // ------------------------------------------------------------ heatmap
-
-  private renderHeat(): void {
-    const el = this.sections.heat;
-    el.empty();
-    if (!this.tracker.ready) return;
-    const s = this.tracker.host.settings.tracker;
-    const days = this.tracker.stats.days;
-    const today = this.tracker.todayKey();
-
-    const years = [...new Set(Object.keys(days).map((k) => k.slice(0, 4)))].sort().reverse();
-    if (years.length > 1 || this.heatYear !== "last") {
-      new Setting(el).setName(t("panel.period")).addDropdown((d) => {
-        d.addOption("last", t("panel.last12"));
-        years.forEach((y) => d.addOption(y, y));
-        d.setValue(this.heatYear).onChange((v) => {
-          this.heatYear = v;
-          this.renderHeat();
-        });
+    this.nav = this.contentEl.createDiv({ cls: "authority-tabs", attr: { role: "tablist", "aria-label": t("panel.title") } });
+    for (const id of tabs) {
+      const button = action(this.nav, t(`panel.${id}`), () => this.show(id), "authority-tab");
+      button.id = this.uid + "-" + id;
+      button.setAttr("role", "tab");
+      button.setAttr("aria-controls", this.uid);
+      button.addEventListener("keydown", (event) => {
+        const n = tabs.indexOf(id);
+        const index = ({ ArrowRight: (n + 1) % 3, ArrowLeft: (n + 2) % 3, Home: 0, End: 2 } as Record<string, number>)[event.key];
+        if (index === undefined) return;
+        event.preventDefault();
+        this.show(tabs[index]);
+        this.nav.querySelectorAll("button")[index].focus();
       });
     }
-
-    const last = this.heatYear === "last";
-    const end = last ? today : `${this.heatYear}-12-31`;
-    const start = startOfWeek(last ? addDays(today, -364) : `${this.heatYear}-01-01`, s.weekStartsMonday);
-    const weeks = Math.ceil((diffDays(start, end) + 1) / 7);
-
-    const metric = this.tracker.metric();
-    let max = 0;
-    for (const key of Object.keys(days)) if (key >= start && key <= end) max = Math.max(max, metric === "words" ? days[key].w : days[key].c);
-
-    const scroller = el.createDiv({ cls: "authority-heat-scroll" });
-    const grid = scroller.createDiv({ cls: "authority-heat" });
-    grid.style.setProperty("--weeks", String(weeks));
-
-    // Month labels on top
-    const labels = grid.createDiv({ cls: "authority-heat-months" });
-    let previousMonth = "";
-    for (let w = 0; w < weeks; w++) {
-      const first = addDays(start, w * 7);
-      const month = first.slice(0, 7);
-      const label = labels.createDiv({ cls: "authority-heat-month" });
-      if (month !== previousMonth && first <= end) {
-        label.setText(shortMonth(month));
-        previousMonth = month;
-      }
-    }
-
-    const body = grid.createDiv({ cls: "authority-heat-body" });
-    for (let w = 0; w < weeks; w++) {
-      const column = body.createDiv({ cls: "authority-heat-col" });
-      for (let d = 0; d < 7; d++) {
-        const key = addDays(start, w * 7 + d);
-        const cell = column.createDiv({ cls: "authority-heat-cell" });
-        if (key > end || (last && key < addDays(today, -364))) {
-          cell.addClass("is-blank");
-          continue;
-        }
-        const stat = days[key];
-        const value = stat ? (metric === "words" ? stat.w : stat.c) : 0;
-        cell.addClass(`l${level(value, s.goals.daily, max)}`);
-        if (key === today) cell.addClass("is-today");
-        if (this.tracker.isOff(key)) cell.addClass("is-off");
-        cell.setAttr("aria-label", `${key}: ${fmt(value)} ${metric === "words" ? t("tracker.unitWords") : t("tracker.unitChars")}`);
-        cell.setAttr("title", `${key}: ${fmt(value)}`);
-      }
-    }
-    if (last) window.requestAnimationFrame(() => (scroller.scrollLeft = scroller.scrollWidth));
-
-    const legend = el.createDiv({ cls: "authority-heat-legend" });
-    legend.createSpan({ text: t("panel.less") });
-    for (let l = 0; l <= 4; l++) legend.createDiv({ cls: `authority-heat-cell l${l}` });
-    legend.createSpan({ text: t("panel.more") });
+    this.body = this.contentEl.createDiv({ cls: "authority-page", attr: { role: "tabpanel", id: this.uid, tabindex: "0" } });
+    this.show(this.active);
   }
 
-  // ------------------------------------------------------------ periods
-
-  private renderPeriods(): void {
-    const el = this.sections.periods;
-    el.empty();
-    if (!this.tracker.ready) return;
-    const s = this.tracker.host.settings.tracker;
-    const today = this.tracker.todayKey();
-    const weekStart = startOfWeek(today, s.weekStartsMonday);
-    const year = today.slice(0, 4);
-    const ym = today.slice(0, 7);
-
-    const rows: [string, Summary][] = [
-      [t("panel.today"), this.tracker.summary(today, today)],
-      [t("panel.thisWeek"), this.tracker.summary(weekStart, addDays(weekStart, 6))],
-      [t("panel.thisMonth"), this.tracker.summary(`${ym}-01`, `${ym}-31`)],
-      [t("panel.thisYear"), this.tracker.summary(`${year}-01-01`, `${year}-12-31`)],
-      [t("panel.allTime"), this.tracker.summary("0000-01-01", "9999-12-31")],
-    ];
-
-    const wrap = el.createDiv({ cls: "authority-table-wrap" });
-    const table = wrap.createEl("table", { cls: "authority-table" });
-    const head = table.createEl("thead").createEl("tr");
-    for (const title of ["", t("panel.colWords"), t("panel.colNet"), t("panel.colChars"), t("panel.colChanged"), t("panel.colCreated"), t("panel.colDays")]) head.createEl("th", { text: title });
-    const body = table.createEl("tbody");
-    for (const [label, sum] of rows) {
-      const tr = body.createEl("tr");
-      tr.createEl("td", { text: label });
-      [sum.w, sum.w - sum.wd, sum.c, sum.ed, sum.cr, sum.activeDays].forEach((v, i) => tr.createEl("td", { text: i === 1 && v > 0 ? `+${fmt(v)}` : fmt(v) }));
-    }
-
-    // Averages
-    const last30 = this.tracker.summary(addDays(today, -29), today);
-    const all = rows[4][1];
-    const cards = el.createDiv({ cls: "authority-cards" });
-    statCard(cards, fmt(last30.activeDays ? last30.w / last30.activeDays : 0), t("panel.avgActive"));
-    statCard(cards, fmt(last30.w / 30), t("panel.avgDay"));
-    statCard(cards, all.bestDay ? fmt(all.bestDay.value) : "0", all.bestDay ? t("panel.bestDay", { date: all.bestDay.key }) : t("panel.bestDayNone"));
-    statCard(cards, fmt(this.tracker.streak().best), t("panel.bestStreak"));
+  private show(id: Tab): void {
+    window.clearTimeout(this.timer);
+    this.timer = 0;
+    this.active = id;
+    this.nav.querySelectorAll("button").forEach((button, i) => {
+      button.setAttr("aria-selected", String(tabs[i] === id));
+      button.tabIndex = tabs[i] === id ? 0 : -1;
+    });
+    this.body.setAttr("aria-labelledby", this.uid + "-" + id);
+    this.paint();
+    this.contentEl.scrollTop = 0;
   }
 
-  // ------------------------------------------------------------ hours of the day
-
-  private renderHours(): void {
-    const el = this.sections.hours;
-    el.empty();
-    if (!this.tracker.ready) return;
-    new Setting(el).setName(t("panel.period")).addDropdown((d) =>
-      d
-        .addOptions({ "30": t("panel.days30"), "90": t("panel.days90"), all: t("panel.allTime") })
-        .setValue(this.hoursRange)
-        .onChange((v) => {
-          this.hoursRange = v as typeof this.hoursRange;
-          this.renderHours();
-        }),
-    );
-
-    const today = this.tracker.todayKey();
-    const hours = this.hoursRange === "all" ? this.tracker.stats.hours : this.tracker.summary(addDays(today, -(Number(this.hoursRange) - 1)), today).hours;
-    const max = Math.max(...hours);
-    if (max <= 0) {
-      el.createDiv({ cls: "authority-hint", text: t("panel.hoursEmpty") });
+  private paint(): void {
+    const { body, tracker } = this;
+    // Keep focus and scrubbed values when an editor event refreshes the data.
+    const controls = "button,select,input,summary";
+    const focused = Array.from(body.querySelectorAll(controls)).indexOf(body.ownerDocument.activeElement as Element);
+    const indices = Array.from(body.querySelectorAll<HTMLInputElement>("input[type=range]"), (x) => x.value);
+    const scroll = this.contentEl.scrollTop;
+    body.empty();
+    if (this.active === "note") {
+      this.renderNote();
       return;
     }
-    const peak = hours.indexOf(max);
-    const chart = el.createDiv({ cls: "authority-hours" });
-    hours.forEach((value, hour) => {
-      const col = chart.createDiv({ cls: "authority-hour" });
-      const bar = col.createDiv({ cls: "authority-hour-bar" });
-      bar.style.height = `${Math.max(2, (value / max) * 100)}%`;
-      if (hour === peak) bar.addClass("is-peak");
-      col.createDiv({ cls: "authority-hour-label", text: hour % 3 === 0 ? String(hour) : "" });
-      col.setAttr("title", `${String(hour).padStart(2, "0")}:00 — ${fmt(value)}`);
-    });
-    const pad = (h: number) => `${String(h).padStart(2, "0")}:00`;
-    el.createDiv({ cls: "authority-hint", text: t("panel.peak", { from: pad(peak), to: pad((peak + 1) % 24) }) });
+    if (!tracker.ready) {
+      body.createEl("p", { cls: "authority-muted", text: t(tracker.loadFailed ? "tracker.invalid" : "panel.loading") });
+      return;
+    }
+    if (tracker.saveFailed) {
+      body.createEl("p", { cls: "authority-warning", text: t("tracker.saveFailed"), attr: { role: "alert" } });
+      action(body, t("tracker.retry"), () => void tracker.saveNow());
+    }
+    if (this.active === "today") this.renderToday();
+    else this.renderHistory();
+    if (focused >= 0) {
+      const next = body.querySelectorAll<HTMLElement>(controls)[focused];
+      if (next?.classList.contains("authority-scrubber")) {
+        body.querySelectorAll<HTMLInputElement>("input[type=range]").forEach((input, i) => {
+          if (indices[i] !== undefined) {
+            input.value = indices[i];
+            input.dispatchEvent(new Event("input"));
+          }
+        });
+      }
+      next?.focus({ preventScroll: true });
+    }
+    this.contentEl.scrollTop = scroll;
   }
 
-  // ------------------------------------------------------------ the open note
+  private renderToday(): void {
+    const { body, tracker } = this;
+    const today = tracker.todayKey();
+    const stat = tracker.stats.days[today] ?? emptyDay();
+    const metric = tracker.metric();
+    const options = tracker.host.settings.tracker;
+    const { goals } = options;
+    const top = body.createDiv({ cls: "authority-pair authority-top" });
+    top.createSpan({ text: dayLabel(today) });
+    action(top, t(goals.daily ? "panel.goalEdit" : "panel.goalSet"), () => new GoalsModal(tracker).open());
+    figure(body, metric, tracker.todayValue(), goals.daily);
+    const streak = tracker.streak();
+    const ribbon = body.createDiv({ cls: "authority-pair authority-streak" });
+    ribbon.createSpan({ text: t("panel.streak") + ": " + tp("unit.days", streak.streak) });
+    if (tracker.isOff(today)) ribbon.createSpan({ text: t("panel.dayOff") });
+    else if (options.maxFreezes && options.freezeEvery)
+      ribbon.createSpan({ text: t("panel.freezes") + ": " + fmt(streak.freezes) });
+    const week = Array.from({ length: 7 }, (_, i) => {
+      const key = addDays(today, i - 6);
+      return {
+        label: labelDate(key, { weekday: "short" }),
+        title: dayLabel(key),
+        value: metricOf(tracker.stats.days[key], metric),
+      };
+    });
+    if (week.some((m) => m.value)) {
+      const head = body.createDiv({ cls: "authority-pair authority-subtitle" });
+      head.createEl("h3", { text: t("panel.last7") });
+      head.createSpan({
+        cls: "authority-value",
+        text: quantity(
+          metric,
+          week.reduce((sum, m) => sum + m.value, 0),
+        ),
+      });
+      bars(body, week, t("panel.last7"), (n) => quantity(metric, n));
+    } else body.createEl("p", { cls: "authority-muted", text: t("panel.noActivity") });
+
+    if (goals.weekly || goals.monthly || goals.yearly) {
+      body.createEl("h3", { text: t("panel.goals") });
+      const start = startOfWeek(today, options.weekStartsMonday);
+      const year = today.slice(0, 4),
+        month = today.slice(0, 7);
+      for (const [key, label, from, to] of [
+        ["weekly", "panel.goalWeek", start, addDays(start, 6)],
+        ["monthly", "panel.goalMonth", month + "-01", monthEnd(month)],
+        ["yearly", "panel.goalYear", year + "-01-01", year + "-12-31"],
+      ] as const) {
+        if (!goals[key]) continue;
+        const value = metricOf(tracker.summary(from, to), metric);
+        const goal = goals[key];
+        const row = body.createDiv({ cls: "authority-goal" });
+        line(row, t(label), fmt(value) + " / " + fmt(goal));
+        progress(row, t(label), value, goal);
+      }
+    }
+    const details = body.createEl("details", { cls: "authority-details" });
+    details.open = this.detailsOpen;
+    details.createEl("summary", { text: t("panel.moreNumbers") });
+    details.addEventListener("toggle", () => {
+      if (details.isConnected) this.detailsOpen = details.open;
+    });
+    line(details, t("panel.wordsWritten"), fmt(stat.w));
+    line(details, t("panel.netWords"), signed(stat.w - stat.wd));
+    line(details, t("panel.charsWritten"), fmt(stat.c));
+    line(details, t("panel.netChars"), signed(stat.c - stat.cd));
+    line(details, t("panel.editVolume"), fmt(stat.ev));
+    line(details, t("panel.notesChanged"), fmt(stat.ed));
+    line(details, t("panel.notesCreated"), fmt(stat.cr));
+    line(details, t("panel.bestStreak"), tp("unit.days", streak.best));
+  }
+
+  private renderHistory(): void {
+    const { body, tracker } = this;
+    const today = tracker.todayKey(),
+      month = today.slice(0, 7),
+      year = today.slice(0, 4);
+    const monday = tracker.host.settings.tracker.weekStartsMonday;
+    const metric = tracker.metric(),
+      days = tracker.stats.days;
+    const periods: [string, string, string][] = [
+      ["day", t("panel.today"), today],
+      ["week", t("panel.thisWeek"), startOfWeek(today, monday)],
+      ["month", t("panel.thisMonth"), month + "-01"],
+      ["year", t("panel.thisYear"), year + "-01-01"],
+      ["all", t("panel.allTime"), "0000-01-01"],
+    ];
+    choice(
+      body,
+      t("panel.periods"),
+      periods.map(([id, name]) => [id, name]),
+      this.period,
+      (v) => {
+        this.period = v;
+        this.paint();
+      },
+    );
+    const start = periods.find((p) => p[0] === this.period)![2];
+    const sum = tracker.summary(start, today);
+    figure(body, metric, metricOf(sum, metric));
+    line(
+      body,
+      t(metric === "words" ? "panel.netWords" : "panel.netChars"),
+      signed(metric === "words" ? sum.w - sum.wd : sum.c - sum.cd),
+    );
+    line(body, t(metric === "words" ? "panel.charsWritten" : "panel.wordsWritten"), fmt(metric === "words" ? sum.c : sum.w));
+    line(body, t("summary.activeDays"), fmt(sum.activeDays));
+    line(body, t("panel.notesChanged"), fmt(sum.ed));
+    line(body, t("panel.notesCreated"), fmt(sum.cr));
+    if (sum.activeDays) line(body, t("panel.avgActive"), quantity(metric, Math.round(metricOf(sum, metric) / sum.activeDays)));
+    if (sum.bestDay)
+      line(
+        body,
+        t("panel.bestDay", { date: labelDate(sum.bestDay.key, { day: "numeric", month: "short", year: "numeric" }) }),
+        quantity(metric, sum.bestDay.value),
+      );
+    if (this.period === "all") {
+      const last30 = tracker.summary(addDays(today, -29), today);
+      line(body, t("panel.avgDay"), quantity(metric, Math.round(metricOf(last30, metric) / 30)));
+    }
+
+    const reports = body.createDiv({ cls: "authority-actions" });
+    action(reports, t("tracker.monthBtn"), () => new SummaryModal(tracker, "month", month).open(), "authority-action");
+    action(reports, t("tracker.yearBtn"), () => new SummaryModal(tracker, "year", year).open(), "authority-action");
+
+    const years = Array.from(new Set([...Object.keys(days).map((key) => key.slice(0, 4)), year]))
+      .sort()
+      .reverse();
+    if (!years.includes(this.calendar)) this.calendar = "last";
+    choice(
+      body,
+      t("panel.heatmap"),
+      [["last", t("panel.last12")], ...years.map((y) => [y, y] as [string, string])],
+      this.calendar,
+      (v) => {
+        this.calendar = v;
+        this.paint();
+      },
+    );
+    const months = body.createDiv({ cls: "authority-calendar" });
+    const first = this.calendar === "last" ? addMonths(month, -11) : this.calendar + "-01";
+    const total = tracker.summary(first + "-01", monthEnd(addMonths(first, 11)));
+    const ceiling = total.bestDay?.value ?? 0;
+    for (let i = 0; i < 12; i++) {
+      const key = addMonths(first, i);
+      const name = monthTitle(key) + ": " + quantity(metric, total.months[key] ?? 0);
+      const tile = action(months, "", () => new SummaryModal(tracker, "month", key).open(), "authority-month");
+      tile.setAttr("aria-label", name);
+      tile.title = name;
+      tile.disabled = key > month;
+      tile.createSpan({ text: monthShort(key) });
+      const grid = tile.createDiv({ cls: "authority-month-grid", attr: { "aria-hidden": "true" } });
+      const start = (weekday(key + "-01") + (monday ? 6 : 0)) % 7;
+      for (let day = 1; day <= daysInMonth(key); day++) {
+        const date = key + "-" + String(day).padStart(2, "0");
+        const value = metricOf(days[date], metric);
+        const cell = grid.createDiv({
+          cls: date > today ? "is-blank" : "level-" + level(value, tracker.host.settings.tracker.goals.daily, ceiling),
+        });
+        if (day === 1) cell.style.gridColumnStart = String(start + 1);
+      }
+    }
+    choice(
+      body,
+      t("panel.peakHour"),
+      [
+        ["30", t("panel.days30")],
+        ["90", t("panel.days90")],
+        ["all", t("panel.allTime")],
+      ],
+      this.range,
+      (v) => {
+        this.range = v;
+        this.paint();
+      },
+    );
+    const hours =
+      this.range === "all" ? tracker.stats.hours : tracker.summary(addDays(today, 1 - Number(this.range)), today).hours;
+    if (!hours.some(Boolean)) {
+      body.createEl("p", { text: t("panel.hoursEmpty"), cls: "authority-muted" });
+      return;
+    }
+    bars(
+      body,
+      hours.map((value, h) => ({ label: h % 4 ? "" : String(h), title: clock(h) + "–" + clock((h + 1) % 24), value })),
+      t("panel.peakHour"),
+      (v) => quantity("chars", v),
+    );
+  }
 
   private scheduleNote(): void {
+    if (this.active !== "note") return;
     window.clearTimeout(this.noteTimer);
-    this.noteTimer = window.setTimeout(() => this.renderNote(), 700);
+    this.noteTimer = window.setTimeout(() => {
+      if (this.active === "note") this.renderNote();
+    }, 600);
   }
 
   private renderNote(): void {
-    const el = this.sections.note;
-    el.empty();
-    const leaf = this.app.workspace.getMostRecentLeaf();
-    const view = leaf?.view instanceof MarkdownView ? leaf.view : null;
-    if (!view?.file) {
-      el.createDiv({ cls: "authority-hint", text: t("panel.noteNone") });
+    const { body } = this;
+    body.empty();
+    const view = this.app.workspace.getMostRecentLeaf()?.view;
+    if (!(view instanceof MarkdownView) || !view.file) {
+      body.createEl("p", { cls: "authority-muted", text: t("panel.noteNone") });
       return;
     }
-    const s = this.tracker.host.settings.tracker;
-    const note = analyzeNote(view.getViewData(), { wpm: s.readingWpm, hyphenIsDialogue: s.dashIsDialogue });
-    el.createDiv({ cls: "authority-note-title", text: view.file.basename });
-
-    const cards = el.createDiv({ cls: "authority-cards" });
-    statCard(cards, fmt(note.words), t("panel.noteWords"));
-    statCard(cards, fmt(note.charsAll), t("panel.noteChars"));
-    statCard(cards, fmt(note.charsNoSpaces), t("panel.noteCharsNoSpaces"));
-    statCard(cards, note.readingMinutes < 1 ? t("panel.lessMinute") : t("panel.minutes", { n: Math.max(1, Math.round(note.readingMinutes)) }), t("panel.readingTime"));
-
-    // Dialogue against description
-    const total = note.dialogueWords + note.descriptionWords;
-    if (total > 0) {
-      const dialoguePct = (note.dialogueWords / total) * 100;
-      const balance = el.createDiv({ cls: "authority-balance" });
-      const head = balance.createDiv({ cls: "authority-balance-head" });
-      head.createSpan({ text: t("panel.dialogue", { pct: Math.round(dialoguePct) }) });
-      head.createSpan({ text: t("panel.description", { pct: Math.round(100 - dialoguePct) }) });
-      const bar = balance.createDiv({ cls: "authority-balance-bar" });
-      const left = bar.createDiv({ cls: "authority-balance-dialogue" });
-      left.style.width = `${dialoguePct}%`;
-      bar.createDiv({ cls: "authority-balance-description" }).style.width = `${100 - dialoguePct}%`;
-      balance.createDiv({ cls: "authority-hint", text: t("panel.balanceLines", { d: note.dialogueLines, p: note.descriptionLines }) });
-    }
-    if (note.sentences) el.createDiv({ cls: "authority-hint", text: t("panel.sentences", { n: note.sentences, avg: note.avgSentence.toFixed(1), max: note.longestSentence }) });
+    const selected = view.editor?.getSelection();
+    body.createEl("h2", { text: selected ? t("panel.selection") : view.file.basename });
+    showNote(body, this.tracker, selected || view.getViewData());
   }
 }
 
-/** The report of a finished month or year. */
 export class SummaryModal extends Modal {
   constructor(
     private readonly tracker: TrackerModule,
     private readonly kind: "month" | "year",
-    private readonly key: string,
+    private key: string,
   ) {
     super(tracker.host.app);
   }
-
   onOpen(): void {
-    const { contentEl, tracker } = this;
-    contentEl.addClass("authority-summary");
-    const month = this.kind === "month";
-    const from = month ? `${this.key}-01` : `${this.key}-01-01`;
-    const to = month ? `${this.key}-${String(daysInMonth(this.key)).padStart(2, "0")}` : `${this.key}-12-31`;
-    this.titleEl.setText(month ? t("summary.monthTitle", { month: monthTitle(this.key) }) : t("summary.yearTitle", { year: this.key }));
-
-    const sum = tracker.summary(from, to);
-    const goal = tracker.host.settings.tracker.goals.daily;
-    if (sum.activeDays === 0 && sum.w === 0) {
-      contentEl.createDiv({ cls: "authority-hint", text: t("summary.empty") });
-      return;
-    }
-
-    const cards = contentEl.createDiv({ cls: "authority-cards" });
-    statCard(cards, fmt(sum.w), t("panel.wordsWritten"));
-    statCard(cards, (sum.w - sum.wd >= 0 ? "+" : "") + fmt(sum.w - sum.wd), t("panel.netWords"));
-    statCard(cards, fmt(sum.c), t("panel.charsWritten"));
-    statCard(cards, fmt(sum.activeDays), t("summary.activeDays"));
-    statCard(cards, fmt(sum.activeDays ? sum.w / sum.activeDays : 0), t("panel.avgActive"));
-    statCard(cards, fmt(sum.ed), t("panel.notesChanged"));
-    statCard(cards, fmt(sum.cr), t("panel.notesCreated"));
-    if (goal > 0) statCard(cards, `${sum.goalDays}`, t("summary.goalDays", { goal: fmt(goal) }));
-
-    if (sum.bestDay && sum.bestDay.value > 0) contentEl.createDiv({ cls: "authority-hint", text: t("summary.best", { date: sum.bestDay.key, n: fmt(sum.bestDay.value) }) });
-
-    // Compared with the period before
-    const previousFrom = month ? `${addMonths(this.key, -1)}-01` : `${Number(this.key) - 1}-01-01`;
-    const previousTo = month ? `${addMonths(this.key, -1)}-31` : `${Number(this.key) - 1}-12-31`;
-    const before = tracker.summary(previousFrom, previousTo);
-    if (before.w > 0) {
-      const delta = ((sum.w - before.w) / before.w) * 100;
-      contentEl.createDiv({ cls: "authority-hint", text: t(delta >= 0 ? "summary.up" : "summary.down", { pct: Math.abs(Math.round(delta)) }) });
-    }
-
-    const peak = sum.hours.indexOf(Math.max(...sum.hours));
-    if (Math.max(...sum.hours) > 0) contentEl.createDiv({ cls: "authority-hint", text: t("summary.peak", { hour: `${String(peak).padStart(2, "0")}:00` }) });
-
-    if (!month) {
-      const chart = contentEl.createDiv({ cls: "authority-months" });
-      const values = Array.from({ length: 12 }, (_, i) => sum.months[`${this.key}-${String(i + 1).padStart(2, "0")}`] ?? 0);
-      const max = Math.max(...values, 1);
-      values.forEach((v, i) => {
-        const col = chart.createDiv({ cls: "authority-hour" });
-        col.createDiv({ cls: "authority-hour-bar" }).style.height = `${Math.max(2, (v / max) * 100)}%`;
-        col.createDiv({ cls: "authority-hour-label", text: shortMonth(`${this.key}-${String(i + 1).padStart(2, "0")}`) });
-        col.setAttr("title", `${shortMonth(`${this.key}-${String(i + 1).padStart(2, "0")}`)}: ${fmt(v)}`);
-      });
-    }
-
-    new Setting(contentEl).addButton((b) => b.setButtonText(t("common.close")).setCta().onClick(() => this.close()));
+    this.contentEl.addClass("authority-dialog", "authority-reader", "authority-summary");
+    this.draw();
   }
-
+  private draw(): void {
+    const { contentEl: root, tracker, kind, key } = this;
+    root.empty();
+    const isMonth = kind === "month";
+    const current = tracker.todayKey().slice(0, isMonth ? 7 : 4);
+    const move = (step: number) => (isMonth ? addMonths(key, step) : String(Number(key) + step));
+    const title = isMonth ? t("summary.monthTitle", { month: monthTitle(key) }) : t("summary.yearTitle", { year: key });
+    this.titleEl.setText(t("tracker.reports"));
+    const nav = root.createDiv({ cls: "authority-report-nav" });
+    const jump = (step: number) => {
+      this.key = move(step);
+      this.draw();
+      const buttons = root.querySelectorAll<HTMLButtonElement>(".authority-report-nav button");
+      const button = buttons[step > 0 ? 1 : 0];
+      (button.disabled ? buttons[0] : button).focus();
+    };
+    iconButton(nav, "", "chevron-left", t("panel.previous"), () => jump(-1)).disabled = key.slice(0, 4) <= "1000";
+    nav.createEl("h2", { text: title, attr: { "aria-live": "polite" } });
+    iconButton(nav, "", "chevron-right", t("panel.next"), () => jump(1)).disabled = key >= current;
+    const from = isMonth ? key + "-01" : key + "-01-01";
+    const to = isMonth ? monthEnd(key) : key + "-12-31";
+    const sum = tracker.summary(from, to);
+    const metric = tracker.metric();
+    const goal = tracker.host.settings.tracker.goals.daily;
+    if (sum.activeDays === 0 && !sum.cr && !sum.ed) root.createEl("p", { text: t("summary.empty"), cls: "authority-muted" });
+    else {
+      figure(root, metric, metricOf(sum, metric));
+      const visible =
+        key === current ? Number(tracker.todayKey().slice(isMonth ? 8 : 5, isMonth ? 10 : 7)) : isMonth ? daysInMonth(key) : 12;
+      const marks = Array.from({ length: visible }, (_, n) => {
+        const date = key + "-" + String(n + 1).padStart(2, "0");
+        return {
+          title: isMonth ? dayLabel(date) : monthTitle(date),
+          label: isMonth
+            ? n % (visible <= 7 ? 1 : visible <= 20 ? 3 : 5) === 0
+              ? String(n + 1)
+              : ""
+            : n % 2 === 0
+              ? monthShort(date)
+              : "",
+          value: isMonth ? metricOf(tracker.stats.days[date], metric) : (sum.months[date] ?? 0),
+        };
+      });
+      bars(root, marks, title, (v) => quantity(metric, v));
+      line(
+        root,
+        t(metric === "words" ? "panel.netWords" : "panel.netChars"),
+        signed(metric === "words" ? sum.w - sum.wd : sum.c - sum.cd),
+      );
+      line(root, t(metric === "words" ? "panel.charsWritten" : "panel.wordsWritten"), fmt(metric === "words" ? sum.c : sum.w));
+      line(root, t("summary.activeDays"), fmt(sum.activeDays));
+      if (sum.activeDays) line(root, t("panel.avgActive"), quantity(metric, Math.round(metricOf(sum, metric) / sum.activeDays)));
+      if (goal > 0) line(root, t("summary.goalDays", { goal: fmt(goal) }), fmt(sum.goalDays));
+      line(root, t("panel.notesChanged"), fmt(sum.ed));
+      line(root, t("panel.notesCreated"), fmt(sum.cr));
+      if (key < current) {
+        const prev = move(-1);
+        const previous = metricOf(
+          tracker.summary(isMonth ? prev + "-01" : prev + "-01-01", isMonth ? monthEnd(prev) : prev + "-12-31"),
+          metric,
+        );
+        if (previous) {
+          const delta = Math.round(((metricOf(sum, metric) - previous) / previous) * 100);
+          if (delta)
+            root.createEl("p", {
+              cls: "authority-muted",
+              text: t(delta > 0 ? "summary.up" : "summary.down", { pct: Math.abs(delta) }),
+            });
+        }
+      }
+    }
+    new Setting(root).addButton((b) =>
+      b
+        .setButtonText(t("common.close"))
+        .setCta()
+        .onClick(() => this.close()),
+    );
+  }
   onClose(): void {
     this.contentEl.empty();
   }

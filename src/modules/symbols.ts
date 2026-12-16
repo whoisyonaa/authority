@@ -4,6 +4,7 @@ import { FuzzySuggestModal, Modal, Notice, Setting, TFile } from "obsidian";
 import { Module } from "../core/module";
 import type { Decorator, WindowContext } from "../core/editorHub";
 import { escapeRegExp, isWordChar, parseList } from "../core/text";
+import { confirmDialog, labelControls } from "../core/ui";
 import { t } from "../i18n";
 import type { ModuleId, SymbolEntry } from "../settings";
 
@@ -38,7 +39,12 @@ class SymbolWidget extends WidgetType {
   }
 
   eq(other: SymbolWidget): boolean {
-    return other.icon.src === this.icon.src && other.icon.text === this.icon.text && other.size === this.size && other.side === this.side;
+    return (
+      other.icon.src === this.icon.src &&
+      other.icon.text === this.icon.text &&
+      other.size === this.size &&
+      other.side === this.side
+    );
   }
 
   toDOM(): HTMLElement {
@@ -57,6 +63,7 @@ function makeSymbolElement(doc: Document, icon: Icon, size: number, side: "befor
   span.style.setProperty("--authority-size", String(size));
   if (icon.src) {
     const img = doc.createElement("img");
+    img.referrerPolicy = "no-referrer";
     img.src = icon.src;
     img.draggable = false;
     img.alt = "";
@@ -133,7 +140,10 @@ export class SymbolsModule extends Module {
         const key = s.caseSensitive ? body : body.toLowerCase();
         if (wildcard) stems.push({ stem: key, entry });
         else exact.set(key, entry);
-        patterns.push({ text: escapeRegExp(body).replace(/ /g, "\\s+") + (wildcard ? "[\\p{L}\\p{N}_]*" : ""), len: body.length });
+        patterns.push({
+          text: escapeRegExp(body).replace(/ /g, "\\s+") + (wildcard ? "[\\p{L}\\p{N}_]*" : ""),
+          len: body.length,
+        });
       }
     }
 
@@ -167,7 +177,7 @@ export class SymbolsModule extends Module {
     let m: RegExpExecArray | null;
     while ((m = c.re.exec(text)) !== null) {
       if (isWordChar(text[m.index - 1])) {
-        c.re.lastIndex = m.index + 1; // starts in the middle of a word
+        c.re.lastIndex = m.index + ((m[0].codePointAt(0) ?? 0) > 0xffff ? 2 : 1); // starts in the middle of a word
         continue;
       }
       const key = (c.caseSensitive ? m[0] : m[0].toLowerCase()).replace(/\s+/g, " ");
@@ -231,7 +241,8 @@ export class SymbolsModule extends Module {
       acceptNode: (node) => {
         const parent = node.parentElement;
         if (!parent || node.nodeValue === null || node.nodeValue.trim().length < 2) return NodeFilter.FILTER_REJECT;
-        if (parent.closest("code, pre, script, style, .authority-sym, .math, .frontmatter, .metadata-container")) return NodeFilter.FILTER_REJECT;
+        if (parent.closest("code, pre, script, style, .authority-sym, .math, .frontmatter, .metadata-container"))
+          return NodeFilter.FILTER_REJECT;
         if (s.skipHeadings && parent.closest("h1, h2, h3, h4, h5, h6")) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       },
@@ -269,7 +280,6 @@ export class SymbolsModule extends Module {
   renderSettings(containerEl: HTMLElement, redraw: () => void): void {
     const { plugin } = this;
     const s = plugin.settings.symbols;
-    containerEl.createEl("p", { cls: "setting-item-description", text: t("sym.intro") });
 
     new Setting(containerEl)
       .setName(t("sym.dictionary"))
@@ -290,44 +300,85 @@ export class SymbolsModule extends Module {
       const icon = this.resolveIcon(entry);
       preview.appendChild(makeSymbolElement(document, icon, 1.4, "before"));
       row.createDiv({ cls: "authority-sym-terms", text: entry.terms.join(", ") });
-      const edit = row.createEl("a", { text: t("common.edit") });
+      const edit = row.createEl("button", {
+        text: t("common.edit"),
+        attr: { type: "button", "aria-label": t("common.edit") + ": " + entry.terms.join(", ") },
+      });
       edit.addEventListener("click", () => new EntryModal(this, entry, redraw).open());
-      const del = row.createEl("a", { cls: "mod-warning", text: t("common.delete") });
+      const del = row.createEl("button", {
+        text: t("common.delete"),
+        attr: { type: "button", "aria-label": t("common.delete") + ": " + entry.terms.join(", ") },
+      });
       del.addEventListener("click", async () => {
+        if (
+          !(await confirmDialog(this.app, {
+            title: t("sym.dictionary"),
+            message: t("sym.deletePrompt", { terms: entry.terms.join(", ") }),
+            confirm: t("common.delete"),
+            danger: true,
+          }))
+        )
+          return;
         s.entries = s.entries.filter((e) => e.id !== entry.id);
         await plugin.saveSettings();
         redraw();
       });
     }
 
-    new Setting(containerEl)
-      .setName(t("sym.position"))
-      .addDropdown((d) =>
-        d.addOptions({ before: t("sym.before"), after: t("sym.after") }).setValue(s.position).onChange(async (v) => {
+    new Setting(containerEl).setName(t("sym.position")).addDropdown((d) =>
+      d
+        .addOptions({ before: t("sym.before"), after: t("sym.after") })
+        .setValue(s.position)
+        .onChange(async (v) => {
           s.position = v as "before" | "after";
           await plugin.saveSettings();
         }),
+    );
+    new Setting(containerEl)
+      .setName(t("sym.size"))
+      .setDesc(t("sym.sizeDesc"))
+      .addSlider((sl) =>
+        sl
+          .setLimits(0.6, 3, 0.05)
+          .setValue(s.size)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            s.size = v;
+            await plugin.saveSettings();
+          }),
       );
-    new Setting(containerEl).setName(t("sym.size")).setDesc(t("sym.sizeDesc")).addSlider((sl) =>
-      sl.setLimits(0.6, 3, 0.05).setValue(s.size).setDynamicTooltip().onChange(async (v) => {
-        s.size = v;
-        await plugin.saveSettings();
-      }),
-    );
-    new Setting(containerEl).setName(t("sym.gap")).setDesc(t("sym.gapDesc")).addSlider((sl) =>
-      sl.setLimits(0, 1, 0.05).setValue(s.gap).setDynamicTooltip().onChange(async (v) => {
-        s.gap = v;
-        await plugin.saveSettings();
-      }),
-    );
-    new Setting(containerEl).setName(t("sym.lift")).setDesc(t("sym.liftDesc")).addSlider((sl) =>
-      sl.setLimits(-0.4, 0.5, 0.02).setValue(s.lift).setDynamicTooltip().onChange(async (v) => {
-        s.lift = v;
-        await plugin.saveSettings();
-      }),
-    );
+    new Setting(containerEl)
+      .setName(t("sym.gap"))
+      .setDesc(t("sym.gapDesc"))
+      .addSlider((sl) =>
+        sl
+          .setLimits(0, 1, 0.05)
+          .setValue(s.gap)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            s.gap = v;
+            await plugin.saveSettings();
+          }),
+      );
+    new Setting(containerEl)
+      .setName(t("sym.lift"))
+      .setDesc(t("sym.liftDesc"))
+      .addSlider((sl) =>
+        sl
+          .setLimits(-0.4, 0.5, 0.02)
+          .setValue(s.lift)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            s.lift = v;
+            await plugin.saveSettings();
+          }),
+      );
 
-    const toggle = (name: string, desc: string, key: "once" | "caseSensitive" | "skipHeadings" | "showInSource" | "showInReading") =>
+    const toggle = (
+      name: string,
+      desc: string,
+      key: "once" | "caseSensitive" | "skipHeadings" | "showInSource" | "showInReading",
+    ) =>
       new Setting(containerEl)
         .setName(name)
         .setDesc(desc)
@@ -396,7 +447,7 @@ class EntryModal extends Modal {
     private readonly entry: SymbolEntry | null,
     private readonly done: () => void,
   ) {
-    super(module["app"]);
+    super(module.host.app);
     this.terms = entry?.terms.join(", ") ?? "";
     this.icon = entry?.icon ?? "";
     this.position = entry?.position ?? "default";
@@ -405,13 +456,16 @@ class EntryModal extends Modal {
 
   onOpen(): void {
     const { contentEl } = this;
+    this.contentEl.addClass("authority-dialog");
     this.titleEl.setText(this.entry ? t("sym.editEntry") : t("sym.newEntry"));
 
     new Setting(contentEl)
       .setName(t("sym.terms"))
       .setDesc(t("sym.termsDesc"))
       .addTextArea((a) => {
-        a.setPlaceholder("Россия, РФ, Росси*").setValue(this.terms).onChange((v) => (this.terms = v));
+        a.setPlaceholder("Россия, РФ, Росси*")
+          .setValue(this.terms)
+          .onChange((v) => (this.terms = v));
         a.inputEl.rows = 2;
       });
 
@@ -421,7 +475,9 @@ class EntryModal extends Modal {
       .setDesc(t("sym.iconDesc"))
       .addText((tx) => {
         iconInput = tx.inputEl;
-        tx.setPlaceholder("🇷🇺  /  Flags/ru.svg").setValue(this.icon).onChange((v) => (this.icon = v));
+        tx.setPlaceholder("🇷🇺  /  Flags/ru.svg")
+          .setValue(this.icon)
+          .onChange((v) => (this.icon = v));
       })
       .addButton((b) =>
         b.setButtonText(t("sym.pick")).onClick(() =>
@@ -442,10 +498,13 @@ class EntryModal extends Modal {
       .setName(t("sym.entrySize"))
       .setDesc(t("sym.entrySizeDesc"))
       .addText((tx) =>
-        tx.setPlaceholder("1.15").setValue(this.size ? String(this.size) : "").onChange((v) => {
-          const n = parseFloat(v.replace(",", "."));
-          this.size = Number.isFinite(n) && n > 0 ? n : null;
-        }),
+        tx
+          .setPlaceholder("1.15")
+          .setValue(this.size ? String(this.size) : "")
+          .onChange((v) => {
+            const n = parseFloat(v.replace(",", "."));
+            this.size = Number.isFinite(n) && n > 0 ? n : null;
+          }),
       );
 
     new Setting(contentEl)
@@ -460,8 +519,9 @@ class EntryModal extends Modal {
               new Notice(`Authority: ${t("sym.needBoth")}`);
               return;
             }
-            const s = this.module["plugin"].settings.symbols;
+            const s = this.module.host.settings.symbols;
             const next: SymbolEntry = {
+              ...this.entry,
               id: this.entry?.id ?? newId(),
               terms,
               icon: this.icon.trim(),
@@ -469,11 +529,12 @@ class EntryModal extends Modal {
               size: this.size ?? undefined,
             };
             s.entries = this.entry ? s.entries.map((e) => (e.id === next.id ? next : e)) : [...s.entries, next];
-            await this.module["plugin"].saveSettings();
+            await this.module.host.saveSettings();
             this.close();
             this.done();
           }),
       );
+    labelControls(this.contentEl);
   }
 
   onClose(): void {
@@ -489,16 +550,17 @@ class TextModal extends Modal {
     private readonly module: SymbolsModule,
     private readonly done: () => void,
   ) {
-    super(module["app"]);
+    super(module.host.app);
     this.text = module["plugin"].settings.symbols.entries
       .map((e) => `${e.terms.join(", ")} = ${e.icon}${e.position ? ` ; ${e.position}` : ""}${e.size ? ` ; ${e.size}` : ""}`)
       .join("\n");
   }
 
   onOpen(): void {
+    this.contentEl.addClass("authority-dialog");
     this.titleEl.setText(t("sym.textTitle"));
-    this.contentEl.createEl("p", { cls: "setting-item-description", text: t("sym.textHelp") });
-    const area = this.contentEl.createEl("textarea", { cls: "authority-sym-text" });
+    const label = this.contentEl.createEl("label", { cls: "setting-item-description", text: t("sym.textHelp") });
+    const area = label.createEl("textarea", { cls: "authority-sym-text" });
     area.value = this.text;
     area.rows = 12;
     area.addEventListener("input", () => (this.text = area.value));
@@ -510,30 +572,57 @@ class TextModal extends Modal {
           .setButtonText(t("common.save"))
           .setCta()
           .onClick(async () => {
-            const previous = this.module["plugin"].settings.symbols.entries;
+            const previous = this.module.host.settings.symbols.entries;
             const entries: SymbolEntry[] = [];
+            const badLine = (n: number) => {
+              new Notice(`Authority: ${t("sym.lineInvalid", { n })}`);
+              area.focus();
+            };
+            const used = new Set<string>();
+            let n = 0;
             for (const line of this.text.split("\n")) {
+              n++;
+              if (!line.trim()) continue;
               const eq = line.indexOf("=");
-              if (eq < 0) continue;
+              if (eq < 0) return badLine(n);
               const terms = parseList(line.slice(0, eq).replace(/,/g, "\n"));
-              const [icon, ...options] = line.slice(eq + 1).split(";").map((p) => p.trim());
-              if (!terms.length || !icon) continue;
+              const [icon, ...options] = line
+                .slice(eq + 1)
+                .split(";")
+                .map((p) => p.trim());
+              if (!terms.length || !icon) return badLine(n);
               const entry: SymbolEntry = { id: newId(), terms, icon };
               for (const option of options) {
                 if (option === "before" || option === "after") entry.position = option;
-                else if (Number.isFinite(parseFloat(option))) entry.size = parseFloat(option);
+                else if (Number.isFinite(Number(option)) && Number(option) > 0) entry.size = Number(option);
+                else return badLine(n);
               }
               // Keep the id of an unchanged entry, so nothing else depends on a new one.
-              const same = previous.find((p) => p.terms.join("|") === terms.join("|"));
-              if (same) entry.id = same.id;
-              entries.push(entry);
+              const same = previous.find((p) => !used.has(p.id) && JSON.stringify(p.terms) === JSON.stringify(terms));
+              if (same) {
+                entry.id = same.id;
+                used.add(same.id);
+              }
+              entries.push({ ...same, ...entry, position: entry.position, size: entry.size });
             }
-            this.module["plugin"].settings.symbols.entries = entries;
-            await this.module["plugin"].saveSettings();
+            if (
+              !entries.length &&
+              previous.length &&
+              !(await confirmDialog(this.app, {
+                title: t("sym.dictionary"),
+                message: t("sym.clear"),
+                confirm: t("common.delete"),
+                danger: true,
+              }))
+            )
+              return;
+            this.module.host.settings.symbols.entries = entries;
+            await this.module.host.saveSettings();
             this.close();
             this.done();
           }),
       );
+    labelControls(this.contentEl);
   }
 
   onClose(): void {

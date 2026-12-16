@@ -1,28 +1,31 @@
 import { EditorView, ViewUpdate } from "@codemirror/view";
 import { Notice, Platform, Setting, TFile, editorInfoField } from "obsidian";
 import { Module } from "../core/module";
-import { DayStat, Metric, Summary, StreakResult, addDays, addMonths, computeStreak, dayKey, emptyDay, metricOf, summarize, weekday } from "../core/stats";
-import { countChars, countWords, parseList } from "../core/text";
+import {
+  DayStat,
+  Metric,
+  Summary,
+  StreakResult,
+  addDays,
+  addMonths,
+  computeStreak,
+  dayKey,
+  emptyDay,
+  metricOf,
+  summarize,
+  weekday,
+} from "../core/stats";
+import { parseList } from "../core/text";
 import { confirmDialog } from "../core/ui";
 import { currentLang, t, tp } from "../i18n";
 import type { ModuleId } from "../settings";
-import { SummaryModal, TrackerView, VIEW_TYPE } from "./panel";
+import { fresh, StatsFile, StatsStorage } from "../core/storage";
+import { writingDelta, WritingDelta } from "../core/editing";
+import { SummaryModal, TrackerView, PassageModal, VIEW_TYPE } from "./panel";
 
-export interface StatsFile {
-  v: 1;
-  days: Record<string, DayStat>;
-  /** Edit volume per hour of the day, all time. */
-  hours: number[];
-  /** Notes changed on the current day, so a restart does not count them twice. */
-  files: { day: string; list: string[] };
-  summary: { month: string; year: string };
-}
-
-const fresh = (): StatsFile => ({ v: 1, days: {}, hours: new Array<number>(24).fill(0), files: { day: "", list: [] }, summary: { month: "", year: "" } });
-const COMMIT_DELAY = 2500;
-const SAVE_DELAY = 20000;
-/** Per-day hour charts are kept for this many days; older days keep only their totals. */
+const SAVE_DELAY = 12000;
 const KEEP_HOURLY_DAYS = 120;
+type Edit = { path: string; date: Date; delta: WritingDelta };
 
 export class TrackerModule extends Module {
   readonly id: ModuleId = "tracker";
@@ -36,11 +39,16 @@ export class TrackerModule extends Module {
   stats: StatsFile = fresh();
   ready = false;
 
-  private readonly baseline = new Map<string, { w: number; c: number }>();
-  private readonly timers = new Map<string, number>();
-  private readonly views = new Map<string, EditorView>();
-  private readonly suppressed = new Map<string, number>();
-  private readonly pasted = new Set<string>();
+  private readonly storage = new StatsStorage(this.app.vault.adapter, this.file);
+  private startup: Promise<void> | null = null;
+  private pending: Edit[] = [];
+  private resetting: Array<() => void> | null = null;
+  loadFailed = false;
+  saveFailed = false;
+  private cachedStreak: { key: string; result: StreakResult } | null = null;
+  private offDates = "";
+  private offRanges: string[][] = [];
+  private epoch = 0;
   private editedToday = new Set<string>();
   private currentDay = "";
   private saveTimer = 0;
@@ -64,10 +72,36 @@ export class TrackerModule extends Module {
         return true;
       },
     });
+    this.plugin.addLocalizedCommand("cmd.passage", {
+      id: "analyze-passage",
+      editorCheckCallback: (checking, editor) => {
+        if (!this.enabled) return false;
+        if (!checking) {
+          const selection = editor.getSelection();
+          new PassageModal(this, selection || editor.getValue(), Boolean(selection)).open();
+        }
+        return true;
+      },
+    });
+    this.plugin.registerEvent(
+      this.app.workspace.on("editor-menu", (menu, editor) => {
+        if (!this.enabled || !editor.somethingSelected()) return;
+        menu.addItem((item) =>
+          item
+            .setTitle(t("cmd.passage"))
+            .setIcon("text-select")
+            .onClick(() => {
+              const selection = editor.getSelection();
+              if (selection) new PassageModal(this, selection, true).open();
+            }),
+        );
+      }),
+    );
     this.plugin.addLocalizedCommand("cmd.monthReport", {
       id: "month-report",
       checkCallback: (checking) => {
         if (!this.enabled) return false;
+        if (!this.ready) return false;
         if (!checking) new SummaryModal(this, "month", addMonths(this.todayKey().slice(0, 7), 0)).open();
         return true;
       },
@@ -76,6 +110,7 @@ export class TrackerModule extends Module {
       id: "year-report",
       checkCallback: (checking) => {
         if (!this.enabled) return false;
+        if (!this.ready) return false;
         if (!checking) new SummaryModal(this, "year", this.todayKey().slice(0, 4)).open();
         return true;
       },
@@ -83,28 +118,36 @@ export class TrackerModule extends Module {
   }
 
   protected onEnable(): void {
-    void this.loadStats().then(() => {
-      if (!this.enabled) return;
-      this.ready = true;
-      this.today();
+    const epoch = ++this.epoch;
+    if (!this.startup) this.startup = this.loadStats();
+    void this.startup.then(() => {
+      if (!this.enabled || this.epoch !== epoch) return;
+      this.ready = !this.loadFailed;
+      if (this.ready) {
+        for (const edit of this.pending) this.record(edit);
+        this.today();
+        this.checkSummaries();
+      }
+      this.pending = [];
       this.notify();
-      this.checkSummaries();
     });
 
     this.app.workspace.onLayoutReady(() => {
-      if (!this.enabled) return;
-      this.track(this.app.vault.on("create", (file) => this.onCreate(file)), this.app.vault);
-      this.track(this.app.vault.on("modify", (file) => void this.onModify(file)), this.app.vault);
-      this.track(this.app.vault.on("rename", (file, old) => this.onRename(file.path, old)), this.app.vault);
-      this.track(this.app.vault.on("delete", (file) => this.baseline.delete(file.path)), this.app.vault);
-      this.track(this.app.workspace.on("file-open", (file) => void this.ensureBaseline(file)), this.app.workspace);
-      void this.ensureBaseline(this.app.workspace.getActiveFile());
+      if (!this.enabled || this.epoch !== epoch) return;
+      this.track(
+        this.app.vault.on("create", (file) => this.onCreate(file)),
+        this.app.vault,
+      );
+      this.track(
+        this.app.vault.on("rename", (file, old) => this.onRename(file.path, old)),
+        this.app.vault,
+      );
     });
 
     // Phones suspend the app without warning: save as soon as it goes to the background.
     const onVisibility = () => {
       if (document.visibilityState === "hidden") void this.saveNow();
-      else {
+      else if (this.ready) {
         this.today();
         this.notify();
         this.checkSummaries();
@@ -128,10 +171,11 @@ export class TrackerModule extends Module {
   protected onDisable(): void {
     void this.saveNow();
     this.ready = false;
-    this.timers.forEach((id) => window.clearTimeout(id));
-    this.timers.clear();
+    this.epoch++;
+    this.pending = [];
     window.clearTimeout(this.saveTimer);
     window.clearTimeout(this.notifyTimer);
+    this.saveTimer = this.notifyTimer = 0;
     this.ribbonEl?.remove();
     this.ribbonEl = null;
     this.statusEl?.remove();
@@ -141,6 +185,10 @@ export class TrackerModule extends Module {
 
   onSettingsChanged(): void {
     if (!this.enabled) return;
+    this.plugin.bus.trigger("reading");
+    this.ribbonEl?.setAttr("aria-label", t("cmd.openPanel"));
+    this.cachedStreak = null;
+    if (this.ready) this.today();
     this.syncStatusBar();
     this.notify();
   }
@@ -149,12 +197,14 @@ export class TrackerModule extends Module {
     const { workspace } = this.app;
     const existing = workspace.getLeavesOfType(VIEW_TYPE)[0];
     if (existing) {
-      await workspace.revealLeaf(existing);
+      if (workspace.revealLeaf) await workspace.revealLeaf(existing);
+      else workspace.setActiveLeaf(existing, { focus: true });
       return;
     }
     const leaf = workspace.getRightLeaf(false) ?? workspace.getLeaf(true);
     await leaf.setViewState({ type: VIEW_TYPE, active: true });
-    await workspace.revealLeaf(leaf);
+    if (workspace.revealLeaf) await workspace.revealLeaf(leaf);
+    else workspace.setActiveLeaf(leaf, { focus: true });
   }
 
   // ------------------------------------------------------------ day and storage
@@ -168,68 +218,91 @@ export class TrackerModule extends Module {
   }
 
   /** Today's record. Also notices when midnight has passed. */
-  today(): DayStat {
-    const key = this.todayKey();
+  today(key = this.todayKey()): DayStat {
     if (key !== this.currentDay) {
       this.currentDay = key;
       this.editedToday = new Set(this.stats.files.day === key ? this.stats.files.list : []);
-      this.stats.files = { day: key, list: [] };
+      this.stats.files = { ...this.stats.files, day: key, list: [...this.editedToday] };
+      this.cachedStreak = null;
+      this.notify();
     }
     return (this.stats.days[key] ??= emptyDay());
   }
 
   private async loadStats(): Promise<void> {
-    const adapter = this.app.vault.adapter;
     try {
-      if (await adapter.exists(this.file)) {
-        const parsed = JSON.parse(await adapter.read(this.file)) as Partial<StatsFile>;
-        const base = fresh();
-        this.stats = {
-          ...base,
-          ...parsed,
-          days: parsed.days ?? {},
-          hours: Array.isArray(parsed.hours) && parsed.hours.length === 24 ? parsed.hours : base.hours,
-          files: parsed.files ?? base.files,
-          summary: parsed.summary ?? base.summary,
-        };
-      }
+      this.stats = await this.storage.read();
+      const cutoff = addDays(this.todayKey(), -KEEP_HOURLY_DAYS);
+      for (const key of Object.keys(this.stats.days)) if (key < cutoff) delete this.stats.days[key].h;
     } catch (error) {
-      console.error("Authority: could not read the statistics file, starting fresh", error);
-      this.stats = fresh();
+      this.loadFailed = true;
+      console.error("Authority: statistics left untouched", error);
+      new Notice(`Authority: ${t("tracker.invalid")}`, 15000);
     }
-    // Hour-by-hour detail is only useful for recent days. Older days keep their totals.
-    const cutoff = addDays(this.todayKey(), -KEEP_HOURLY_DAYS);
-    for (const key of Object.keys(this.stats.days)) if (key < cutoff) delete this.stats.days[key].h;
-    this.currentDay = "";
   }
 
   private markDirty(): void {
     this.dirty = true;
-    window.clearTimeout(this.saveTimer);
-    this.saveTimer = window.setTimeout(() => void this.saveNow(), SAVE_DELAY);
+    // A steady stream of typing must not postpone the save indefinitely.
+    if (!this.saveTimer) this.saveTimer = window.setTimeout(() => void this.saveNow(), SAVE_DELAY);
   }
 
-  async saveNow(): Promise<void> {
-    if (!this.dirty || !this.ready) return;
+  async saveNow(): Promise<boolean> {
+    window.clearTimeout(this.saveTimer);
+    this.saveTimer = 0;
+    if (!this.ready && !this.dirty) return false;
+    if (!this.dirty) return !this.saveFailed;
     this.dirty = false;
-    this.stats.files = { day: this.currentDay, list: [...this.editedToday] };
+    this.stats.files = { ...this.stats.files, day: this.currentDay, list: [...this.editedToday] };
     try {
-      await this.app.vault.adapter.write(this.file, JSON.stringify(this.stats));
+      await this.storage.save(this.stats);
+      if (this.saveFailed) {
+        this.saveFailed = false;
+        this.notify();
+      }
+      return true;
     } catch (error) {
       this.dirty = true;
+      if (!this.saveFailed) new Notice(`Authority: ${t("tracker.saveFailed")}`, 12000);
+      this.saveFailed = true;
       console.error("Authority: could not save statistics", error);
+      if (this.enabled) this.notify();
+      return false;
     }
   }
 
-  async resetStats(): Promise<void> {
-    this.stats = fresh();
-    this.currentDay = "";
-    this.editedToday = new Set();
-    this.baseline.clear();
-    this.dirty = true;
-    this.today();
-    await this.saveNow();
-    this.notify();
+  async resetStats(): Promise<boolean> {
+    if (!this.ready || this.resetting) return false;
+    // An interrupted reset must never leave an empty in-memory tracker queued for a later save.
+    // Hold only counting events, not the note text, until the new snapshot is durable.
+    const replay: Array<() => void> = [];
+    this.resetting = replay;
+    try {
+      if (!(await this.saveNow())) return false;
+      const clear = fresh();
+      await this.storage.save(clear);
+      this.stats = clear;
+      this.currentDay = "";
+      this.editedToday = new Set();
+      this.cachedStreak = null;
+      this.saveFailed = false;
+      this.today();
+      return true;
+    } catch (error) {
+      this.saveFailed = true;
+      this.dirty = true;
+      new Notice(`Authority: ${t("tracker.saveFailed")}`, 12000);
+      console.error("Authority: reset failed; retained statistics", error);
+      return false;
+    } finally {
+      this.resetting = null;
+      for (const run of replay) run();
+      this.notify();
+      if (this.dirty && (!this.enabled || document.visibilityState === "hidden")) {
+        // The plugin can be disabled before the adapter settles. Persist deferred edits, too.
+        void this.saveNow();
+      }
+    }
   }
 
   // ------------------------------------------------------------ listeners
@@ -251,121 +324,76 @@ export class TrackerModule extends Module {
 
   // ------------------------------------------------------------ counting
 
-  /** Marks a file as changed by something other than the user, so it is not counted as writing. */
-  suppress(path: string): void {
-    this.suppressed.set(path, Date.now() + 4000);
-  }
-
   private onUpdate(update: ViewUpdate): void {
-    if (!this.enabled || !this.ready || !update.docChanged) return;
+    if (!this.enabled) return;
+    if (update.selectionSet && (!update.startState.selection.main.empty || !update.state.selection.main.empty)) {
+      this.plugin.bus.trigger("selection");
+    }
+    if (this.loadFailed || !update.docChanged) return;
     const file = update.state.field(editorInfoField, false)?.file;
     if (!file || file.extension !== "md") return;
-
-    const threshold = this.plugin.settings.tracker.ignorePasteOver;
-    let volume = 0;
+    const date = new Date();
     for (const tr of update.transactions) {
-      if (!tr.docChanged) continue;
-      const byUser = tr.isUserEvent("input") || tr.isUserEvent("delete") || tr.isUserEvent("paste") || tr.isUserEvent("drop") || tr.isUserEvent("move");
-      tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-        if (byUser) volume += toA - fromA + inserted.length;
-        if (threshold > 0 && inserted.length > threshold) this.pasted.add(file.path);
-      });
+      const delta = writingDelta(tr, this.plugin.settings.tracker.ignorePasteOver);
+      if (!delta) continue;
+      const edit = { path: file.path, date, delta };
+      if (this.ready) this.record(edit);
+      else this.pending.push(edit); // no note content or editor reference
     }
-    if (volume > 0) {
-      const day = this.today();
-      day.ev += volume;
-      const hour = new Date().getHours();
-      (day.h ??= new Array<number>(24).fill(0))[hour] += volume;
-      this.stats.hours[hour] += volume;
-      this.markEdited(file.path, day);
-      this.markDirty();
-    }
-
-    this.views.set(file.path, update.view);
-    window.clearTimeout(this.timers.get(file.path));
-    this.timers.set(
-      file.path,
-      window.setTimeout(() => {
-        this.timers.delete(file.path);
-        const view = this.views.get(file.path);
-        if (!view || !view.dom.isConnected) {
-          this.views.delete(file.path);
-          return;
-        }
-        this.account(file.path, view.state.doc.toString());
-      }, COMMIT_DELAY),
-    );
   }
 
-  private markEdited(path: string, day: DayStat): void {
-    if (this.editedToday.has(path)) return;
-    this.editedToday.add(path);
-    day.ed++;
-  }
-
-  /** Compares a note with how it looked last time and books the difference as writing or deleting. */
-  private account(path: string, text: string): void {
-    const words = countWords(text);
-    const chars = countChars(text).all;
-    const before = this.baseline.get(path);
-    this.baseline.set(path, { w: words, c: chars });
-    if (!before) return;
-
-    if ((this.suppressed.get(path) ?? 0) > Date.now()) return;
-    if (this.pasted.delete(path)) return; // a big paste is not writing
-
-    const dw = words - before.w;
-    const dc = chars - before.c;
-    if (!dw && !dc) return;
-    const day = this.today();
-    if (dw > 0) day.w += dw;
-    else day.wd -= dw;
-    if (dc > 0) day.c += dc;
-    else day.cd -= dc;
-    this.markEdited(path, day);
+  private record(edit: Edit): void {
+    if (this.resetting) {
+      this.resetting.push(() => this.record(edit));
+      return;
+    }
+    const { path, date, delta } = edit;
+    const day = this.today(dayKey(date, this.plugin.settings.tracker.dayStartHour));
+    const hour = date.getHours();
+    day.ev += delta.volume;
+    (day.h ??= new Array<number>(24).fill(0))[hour] += delta.volume;
+    this.stats.hours[hour] += delta.volume;
+    day.w += Math.max(0, delta.words);
+    day.wd += Math.max(0, -delta.words);
+    day.c += Math.max(0, delta.chars);
+    day.cd += Math.max(0, -delta.chars);
+    if (!this.editedToday.has(path)) {
+      this.editedToday.add(path);
+      day.ed++;
+    }
     this.markDirty();
     this.notify();
-  }
-
-  private async ensureBaseline(file: TFile | null): Promise<void> {
-    if (!file || file.extension !== "md" || this.baseline.has(file.path)) return;
-    try {
-      const text = await this.app.vault.cachedRead(file);
-      if (!this.baseline.has(file.path)) this.baseline.set(file.path, { w: countWords(text), c: countChars(text).all });
-    } catch {
-      /* the file vanished */
-    }
   }
 
   private onCreate(file: unknown): void {
     if (!this.ready || !(file instanceof TFile) || file.extension !== "md") return;
-    const day = this.today();
-    day.cr++;
-    this.markDirty();
-    this.notify();
-    // Templates fill a new note at once. Take that text as the starting point, not as writing.
-    window.setTimeout(() => void this.ensureBaseline(file), 1200);
+    if (this.resetting) {
+      this.resetting.push(() => this.countCreation());
+      return;
+    }
+    this.countCreation();
   }
 
-  /** A change from outside the editor (sync, another plugin) is not the author's work: just move the baseline. */
-  private async onModify(file: unknown): Promise<void> {
-    if (!this.ready || !(file instanceof TFile) || file.extension !== "md") return;
-    if (!this.baseline.has(file.path) || this.timers.has(file.path)) return;
-    try {
-      const text = await this.app.vault.cachedRead(file);
-      if (!this.timers.has(file.path)) this.baseline.set(file.path, { w: countWords(text), c: countChars(text).all });
-    } catch {
-      /* ignore */
-    }
+  private countCreation(): void {
+    this.today().cr++;
+    this.markDirty();
+    this.notify();
   }
 
   private onRename(path: string, old: string): void {
-    const base = this.baseline.get(old);
-    if (base) {
-      this.baseline.delete(old);
-      this.baseline.set(path, base);
+    if (!this.ready) return;
+    if (this.resetting) {
+      this.resetting.push(() => this.recordRename(path, old));
+      return;
     }
-    if (this.editedToday.delete(old)) this.editedToday.add(path);
+    this.recordRename(path, old);
+  }
+
+  private recordRename(path: string, old: string): void {
+    if (this.editedToday.delete(old)) {
+      this.editedToday.add(path);
+      this.markDirty();
+    }
   }
 
   // ------------------------------------------------------------ derived values
@@ -377,8 +405,11 @@ export class TrackerModule extends Module {
   isOff(key: string): boolean {
     const s = this.plugin.settings.tracker;
     if (s.daysOff.includes(weekday(key))) return true;
-    for (const part of parseList(s.datesOff)) {
-      const [from, to] = part.split("..").map((p) => p.trim());
+    if (s.datesOff !== this.offDates) {
+      this.offDates = s.datesOff;
+      this.offRanges = parseList(s.datesOff).map((part) => part.split("..").map((p) => p.trim()));
+    }
+    for (const [from, to] of this.offRanges) {
       if (to ? key >= from && key <= to : key === from) return true;
     }
     return false;
@@ -391,13 +422,19 @@ export class TrackerModule extends Module {
 
   streak(): StreakResult {
     const s = this.plugin.settings.tracker;
-    return computeStreak(this.stats.days, this.todayKey(), {
+    const today = this.todayKey();
+    const remaining = Math.max(0, this.threshold() - this.todayValue());
+    const key = `${today}:${remaining === 0}`;
+    if (this.cachedStreak?.key === key) return { ...this.cachedStreak.result, remaining };
+    const result = computeStreak(this.stats.days, today, {
       threshold: this.threshold(),
       metric: this.metric(),
       isOff: (key) => this.isOff(key),
       freezeEvery: s.freezeEvery,
       maxFreezes: s.maxFreezes,
     });
+    this.cachedStreak = { key, result };
+    return result;
   }
 
   summary(from: string, to: string): Summary {
@@ -415,6 +452,14 @@ export class TrackerModule extends Module {
     if (wanted && !this.statusEl) {
       this.statusEl = this.plugin.addStatusBarItem();
       this.statusEl.addClass("authority-status");
+      this.statusEl.setAttr("role", "button");
+      this.statusEl.tabIndex = 0;
+      this.statusEl.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          void this.openPanel();
+        }
+      });
       this.statusEl.addEventListener("click", () => void this.openPanel());
     } else if (!wanted && this.statusEl) {
       this.statusEl.remove();
@@ -424,29 +469,36 @@ export class TrackerModule extends Module {
   }
 
   private updateStatus(): void {
-    if (!this.statusEl || !this.ready) return;
+    if (!this.statusEl) return;
+    if (!this.ready) {
+      this.statusEl.setText(this.loadFailed ? t("tracker.paused") : "");
+      return;
+    }
     const goal = this.plugin.settings.tracker.goals.daily;
-    const value = this.todayValue().toLocaleString(currentLang());
-    const unit = this.metric() === "words" ? t("tracker.unitWords") : t("tracker.unitChars");
-    this.statusEl.setText(goal > 0 ? `✎ ${value} / ${goal.toLocaleString(currentLang())} ${unit}` : `✎ ${value} ${unit}`);
-    this.statusEl.setAttr("aria-label", t("tracker.statusTip"));
+    const value = this.todayValue();
+    const text = goal
+      ? `${value.toLocaleString(currentLang())} / ${tp(this.metric() === "words" ? "unit.words" : "unit.chars", goal)}`
+      : tp(this.metric() === "words" ? "unit.words" : "unit.chars", value);
+    this.statusEl.setText(text);
+    this.statusEl.setAttr("aria-label", `${t("cmd.openPanel")}: ${text}`);
   }
 
   /** Shows last month's report once the month is over, and last year's report when a new year starts. */
   checkSummaries(): void {
     const s = this.plugin.settings.tracker;
-    if (!this.ready || !s.summaries) return;
+    if (!this.ready || !s.summaries || this.resetting) return;
     const today = this.todayKey();
     const previousMonth = addMonths(today.slice(0, 7), -1);
     const previousYear = String(Number(today.slice(0, 4)) - 1);
 
     // First run: do not bury the author in reports of months that were never tracked.
     if (!this.stats.summary.month) {
-      this.stats.summary = { month: previousMonth, year: previousYear };
+      this.stats.summary = { ...this.stats.summary, month: previousMonth, year: previousYear };
       this.markDirty();
       return;
     }
-    const hasData = (from: string, to: string) => Object.keys(this.stats.days).some((k) => k >= from && k <= to && (this.stats.days[k].w > 0 || this.stats.days[k].ev > 0));
+    const hasData = (from: string, to: string) =>
+      Object.keys(this.stats.days).some((k) => k >= from && k <= to && (this.stats.days[k].w > 0 || this.stats.days[k].ev > 0));
 
     if (this.stats.summary.month < previousMonth) {
       this.stats.summary.month = previousMonth;
@@ -465,18 +517,25 @@ export class TrackerModule extends Module {
   renderSettings(containerEl: HTMLElement): void {
     const { plugin } = this;
     const s = plugin.settings.tracker;
-    containerEl.createEl("p", { cls: "setting-item-description", text: t("tracker.intro") });
 
-    new Setting(containerEl).setName(t("tracker.open")).addButton((b) => b.setButtonText(t("tracker.openBtn")).setCta().onClick(() => void this.openPanel()));
+    new Setting(containerEl).setName(t("tracker.open")).addButton((b) =>
+      b
+        .setButtonText(t("tracker.openBtn"))
+        .setCta()
+        .onClick(() => void this.openPanel()),
+    );
 
     new Setting(containerEl)
       .setName(t("tracker.metric"))
       .setDesc(t("tracker.metricDesc"))
       .addDropdown((d) =>
-        d.addOptions({ words: t("tracker.words"), chars: t("tracker.chars") }).setValue(s.goalMetric).onChange(async (v) => {
-          s.goalMetric = v as Metric;
-          await plugin.saveSettings();
-        }),
+        d
+          .addOptions({ words: t("tracker.words"), chars: t("tracker.chars") })
+          .setValue(s.goalMetric)
+          .onChange(async (v) => {
+            s.goalMetric = v as Metric;
+            await plugin.saveSettings();
+          }),
       );
 
     const number = (name: string, desc: string, get: () => number, set: (n: number) => void) =>
@@ -485,31 +544,65 @@ export class TrackerModule extends Module {
         .setDesc(desc)
         .addText((tx) => {
           tx.inputEl.type = "number";
-          tx.inputEl.min = "0";
+          tx.inputEl.min = String(name === t("tracker.wpm") ? 60 : name === t("tracker.threshold") ? 1 : 0);
+          tx.inputEl.addEventListener("blur", () => {
+            tx.inputEl.value = String(get());
+          });
           tx.setValue(String(get())).onChange(async (v) => {
-            const n = Math.max(0, Math.floor(Number(v) || 0));
+            if (!v.trim() || !Number.isSafeInteger(Number(v))) return;
+            const n = Math.max(0, Number(v));
             set(n);
             await plugin.saveSettings();
           });
         });
     new Setting(containerEl).setName(t("tracker.goals")).setHeading();
-    number(t("tracker.goalDaily"), t("tracker.goalDesc"), () => s.goals.daily, (n) => (s.goals.daily = n));
-    number(t("tracker.goalWeekly"), "", () => s.goals.weekly, (n) => (s.goals.weekly = n));
-    number(t("tracker.goalMonthly"), "", () => s.goals.monthly, (n) => (s.goals.monthly = n));
-    number(t("tracker.goalYearly"), "", () => s.goals.yearly, (n) => (s.goals.yearly = n));
+    number(
+      t("tracker.goalDaily"),
+      t("tracker.goalDesc"),
+      () => s.goals.daily,
+      (n) => (s.goals.daily = n),
+    );
+    number(
+      t("tracker.goalWeekly"),
+      "",
+      () => s.goals.weekly,
+      (n) => (s.goals.weekly = n),
+    );
+    number(
+      t("tracker.goalMonthly"),
+      "",
+      () => s.goals.monthly,
+      (n) => (s.goals.monthly = n),
+    );
+    number(
+      t("tracker.goalYearly"),
+      "",
+      () => s.goals.yearly,
+      (n) => (s.goals.yearly = n),
+    );
 
     new Setting(containerEl).setName(t("tracker.streakTitle")).setHeading();
-    number(t("tracker.threshold"), t("tracker.thresholdDesc"), () => s.streakThreshold, (n) => (s.streakThreshold = Math.max(1, n)));
+    number(
+      t("tracker.threshold"),
+      t("tracker.thresholdDesc"),
+      () => s.streakThreshold,
+      (n) => (s.streakThreshold = Math.max(1, n)),
+    );
 
     const daysSetting = new Setting(containerEl).setName(t("tracker.daysOff")).setDesc(t("tracker.daysOffDesc"));
     const chips = daysSetting.controlEl.createDiv({ cls: "authority-chips" });
-    const names = weekdayNames(s.weekStartsMonday);
+    const names = weekdayNames();
     for (const day of s.weekStartsMonday ? [1, 2, 3, 4, 5, 6, 0] : [0, 1, 2, 3, 4, 5, 6]) {
-      const chip = chips.createDiv({ cls: "authority-chip", text: names[day] });
+      const chip = chips.createEl("button", {
+        cls: "authority-chip",
+        text: names[day],
+        attr: { type: "button", "aria-pressed": String(s.daysOff.includes(day)) },
+      });
       chip.toggleClass("is-on", s.daysOff.includes(day));
       chip.addEventListener("click", async () => {
         s.daysOff = s.daysOff.includes(day) ? s.daysOff.filter((d) => d !== day) : [...s.daysOff, day];
         chip.toggleClass("is-on", s.daysOff.includes(day));
+        chip.setAttr("aria-pressed", String(s.daysOff.includes(day)));
         await plugin.saveSettings();
       });
     }
@@ -517,30 +610,62 @@ export class TrackerModule extends Module {
       .setName(t("tracker.datesOff"))
       .setDesc(t("tracker.datesOffDesc"))
       .addTextArea((a) => {
-        a.setPlaceholder("2026-12-31, 2027-01-01..2027-01-07").setValue(s.datesOff).onChange(async (v) => {
-          s.datesOff = v;
-          await plugin.saveSettings();
-        });
+        a.setPlaceholder("2026-12-31, 2027-01-01..2027-01-07")
+          .setValue(s.datesOff)
+          .onChange(async (v) => {
+            s.datesOff = v;
+            await plugin.saveSettings();
+          });
         a.inputEl.rows = 2;
       });
-    number(t("tracker.freezeEvery"), t("tracker.freezeEveryDesc"), () => s.freezeEvery, (n) => (s.freezeEvery = n));
-    number(t("tracker.maxFreezes"), "", () => s.maxFreezes, (n) => (s.maxFreezes = n));
+    number(
+      t("tracker.freezeEvery"),
+      t("tracker.freezeEveryDesc"),
+      () => s.freezeEvery,
+      (n) => (s.freezeEvery = n),
+    );
+    number(
+      t("tracker.maxFreezes"),
+      "",
+      () => s.maxFreezes,
+      (n) => (s.maxFreezes = n),
+    );
 
     new Setting(containerEl).setName(t("tracker.moreTitle")).setHeading();
-    new Setting(containerEl).setName(t("tracker.dayStart")).setDesc(t("tracker.dayStartDesc")).addSlider((sl) =>
-      sl.setLimits(0, 8, 1).setValue(s.dayStartHour).setDynamicTooltip().onChange(async (v) => {
-        s.dayStartHour = v;
-        await plugin.saveSettings();
-      }),
-    );
+    new Setting(containerEl)
+      .setName(t("tracker.dayStart"))
+      .setDesc(t("tracker.dayStartDesc"))
+      .addSlider((sl) =>
+        sl
+          .setLimits(0, 8, 1)
+          .setValue(s.dayStartHour)
+          .setDynamicTooltip()
+          .onChange(async (v) => {
+            s.dayStartHour = v;
+            await plugin.saveSettings();
+          }),
+      );
     new Setting(containerEl).setName(t("tracker.weekStart")).addDropdown((d) =>
-      d.addOptions({ mon: t("tracker.monday"), sun: t("tracker.sunday") }).setValue(s.weekStartsMonday ? "mon" : "sun").onChange(async (v) => {
-        s.weekStartsMonday = v === "mon";
-        await plugin.saveSettings();
-      }),
+      d
+        .addOptions({ mon: t("tracker.monday"), sun: t("tracker.sunday") })
+        .setValue(s.weekStartsMonday ? "mon" : "sun")
+        .onChange(async (v) => {
+          s.weekStartsMonday = v === "mon";
+          await plugin.saveSettings();
+        }),
     );
-    number(t("tracker.wpm"), t("tracker.wpmDesc"), () => s.readingWpm, (n) => (s.readingWpm = Math.max(60, n)));
-    number(t("tracker.paste"), t("tracker.pasteDesc"), () => s.ignorePasteOver, (n) => (s.ignorePasteOver = n));
+    number(
+      t("tracker.wpm"),
+      t("tracker.wpmDesc"),
+      () => s.readingWpm,
+      (n) => (s.readingWpm = Math.max(60, n)),
+    );
+    number(
+      t("tracker.paste"),
+      t("tracker.pasteDesc"),
+      () => s.ignorePasteOver,
+      (n) => (s.ignorePasteOver = n),
+    );
     const toggle = (name: string, desc: string, key: "dashIsDialogue" | "statusBar" | "summaries") =>
       new Setting(containerEl)
         .setName(name)
@@ -557,8 +682,12 @@ export class TrackerModule extends Module {
 
     new Setting(containerEl)
       .setName(t("tracker.reports"))
-      .addButton((b) => b.setButtonText(t("tracker.monthBtn")).onClick(() => new SummaryModal(this, "month", this.todayKey().slice(0, 7)).open()))
-      .addButton((b) => b.setButtonText(t("tracker.yearBtn")).onClick(() => new SummaryModal(this, "year", this.todayKey().slice(0, 4)).open()));
+      .addButton((b) =>
+        b.setButtonText(t("tracker.monthBtn")).onClick(() => new SummaryModal(this, "month", this.todayKey().slice(0, 7)).open()),
+      )
+      .addButton((b) =>
+        b.setButtonText(t("tracker.yearBtn")).onClick(() => new SummaryModal(this, "year", this.todayKey().slice(0, 4)).open()),
+      );
 
     new Setting(containerEl)
       .setName(t("tracker.reset"))
@@ -567,19 +696,25 @@ export class TrackerModule extends Module {
         b
           .setButtonText(t("tracker.resetBtn"))
           .setWarning()
+          .setDisabled(!this.ready)
           .onClick(async () => {
-            const ok = await confirmDialog(this.app, { title: t("mod.tracker.name"), message: t("tracker.resetConfirm"), confirm: t("tracker.resetBtn"), danger: true });
+            const ok = await confirmDialog(this.app, {
+              title: t("mod.tracker.name"),
+              message: t("tracker.resetConfirm"),
+              confirm: t("tracker.resetBtn"),
+              danger: true,
+            });
             if (!ok) return;
-            await this.resetStats();
-            new Notice(`Authority: ${t("tracker.resetDone")}`);
+            if (await this.resetStats()) new Notice(`Authority: ${t("tracker.resetDone")}`);
           }),
       );
   }
 }
 
-export function weekdayNames(mondayFirst: boolean): string[] {
-  void mondayFirst;
+export function weekdayNames(): string[] {
   const lang = currentLang();
   const base = Date.UTC(2023, 0, 1); // a Sunday
-  return Array.from({ length: 7 }, (_, i) => new Date(base + i * 86400000).toLocaleDateString(lang, { weekday: "short", timeZone: "UTC" }));
+  return Array.from({ length: 7 }, (_, i) =>
+    new Date(base + i * 86400000).toLocaleDateString(lang, { weekday: "short", timeZone: "UTC" }),
+  );
 }

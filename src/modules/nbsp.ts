@@ -2,7 +2,7 @@ import { Notice, Setting, TFile } from "obsidian";
 import { Module } from "../core/module";
 import { runBatch } from "../core/batch";
 import { findProtected, makeRangeCursor } from "../core/protect";
-import { applyTextToEditor, confirmDialog } from "../core/ui";
+import { protectedSelection, applyTextToEditor, confirmDialog } from "../core/ui";
 import { t, tp } from "../i18n";
 import type { ModuleId } from "../settings";
 
@@ -27,6 +27,7 @@ export class NbspModule extends Module {
       editorCheckCallback: (checking, editor) => {
         if (!this.enabled) return false;
         if (checking) return true;
+        if (protectedSelection(editor,this.plugin.settings.protect)) return true;
         const selection = editor.getSelection();
         const source = selection || editor.getValue();
         const result = this.transform(source);
@@ -97,7 +98,6 @@ export class NbspModule extends Module {
   renderSettings(containerEl: HTMLElement): void {
     const { plugin } = this;
     const o = plugin.settings.nbsp;
-    containerEl.createEl("p", { cls: "setting-item-description", text: t("nbsp.intro") });
 
     const toggle = (name: string, desc: string, key: keyof typeof o) =>
       new Setting(containerEl)

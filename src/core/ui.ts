@@ -1,13 +1,18 @@
-import { App, Editor, Modal, Setting, TFile, setIcon } from "obsidian";
+import { App, Editor, Modal, Notice, Setting, TFile, TFolder, setIcon } from "obsidian";
+import { ProtectOptions, splitsProtected } from "./protect";
 import { t } from "../i18n";
 import { parseList } from "./text";
 
 /** A yes/no dialog. Resolves true only when the user presses the confirm button. */
-export function confirmDialog(app: App, opts: { title: string; message: string; confirm: string; danger?: boolean }): Promise<boolean> {
+export function confirmDialog(
+  app: App,
+  opts: { title: string; message: string; confirm: string; danger?: boolean },
+): Promise<boolean> {
   return new Promise((resolve) => {
     new (class extends Modal {
       private answered = false;
       onOpen(): void {
+        this.contentEl.addClass("authority-dialog");
         this.titleEl.setText(opts.title);
         this.contentEl.createEl("p", { text: opts.message });
         new Setting(this.contentEl)
@@ -60,7 +65,11 @@ export function stamp(date = new Date()): string {
 
 export function folderOptions(app: App): Record<string, string> {
   const out: Record<string, string> = { "": t("scope.wholeVault") };
-  const folders = app.vault.getAllFolders(false).map((f) => f.path).sort((a, b) => a.localeCompare(b));
+  const entries =
+    typeof app.vault.getAllFolders === "function"
+      ? app.vault.getAllFolders(false)
+      : app.vault.getAllLoadedFiles().filter((f) => f instanceof TFolder && f.path !== "/");
+  const folders = entries.map((f) => f.path).sort((a, b) => a.localeCompare(b));
   for (const path of folders) out[path] = path;
   return out;
 }
@@ -73,19 +82,45 @@ export function filesInFolder(app: App, folder: string, deep: boolean): TFile[] 
   });
 }
 
-/** Round, theme-proof button (a div, so themes can't restyle it). */
-export function iconButton(parent: HTMLElement, cls: string, icon: string, label: string, onClick: () => void): HTMLElement {
-  const el = parent.createDiv({ cls: `authority-icon-btn ${cls}`, attr: { role: "button", tabindex: "0", "aria-label": label } });
+export function iconButton(
+  parent: HTMLElement,
+  cls: string,
+  icon: string,
+  label: string,
+  onClick: () => void,
+): HTMLButtonElement {
+  const el = parent.createEl("button", {
+    cls: `authority-icon-btn ${cls}`,
+    attr: { type: "button", "aria-label": label, title: label },
+  });
   setIcon(el, icon);
-  el.addEventListener("click", (event) => {
-    event.stopPropagation();
-    onClick();
-  });
-  el.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      onClick();
-    }
-  });
+  el.addEventListener("click", onClick);
   return el;
+}
+
+let labelId = 0;
+
+/** Keep the native Obsidian controls. Associate their visible labels across host versions. */
+export function labelControls(root: HTMLElement): void {
+  root.querySelectorAll<HTMLElement>(".setting-item").forEach((row) => {
+    const name = row.querySelector<HTMLElement>(".setting-item-name");
+    if (!name?.textContent) return;
+    if (!name.id) name.id = `authority-label-${++labelId}`;
+    const desc = row.querySelector<HTMLElement>(".setting-item-description");
+    if (desc?.textContent && !desc.id) desc.id = `authority-desc-${++labelId}`;
+    row.querySelectorAll<HTMLElement>("select,input,textarea,[role=switch],.checkbox-container").forEach((control) => {
+      if (!control.hasAttribute("aria-label")) control.setAttr("aria-labelledby", name.id);
+      if (desc?.id) control.setAttr("aria-describedby", desc.id);
+    });
+  });
+}
+
+/** Guard commands that would otherwise miss fences or URL delimiters outside the selection. */
+export function protectedSelection(editor: Editor, options: ProtectOptions): boolean {
+  if (!editor.somethingSelected()) return false;
+  const from = editor.posToOffset(editor.getCursor("from"));
+  const to = editor.posToOffset(editor.getCursor("to"));
+  if (!splitsProtected(editor.getValue(), from, to, options)) return false;
+  new Notice(`Authority: ${t("protect.selection")}`);
+  return true;
 }
