@@ -2,19 +2,31 @@
 
 Authority 1.1.2 is an Obsidian plugin for drafting and revising fiction, with an English/Russian UI, desktop and mobile support, and Obsidian 1.13.0 or newer.
 
-Screenshots use an invented letter-at-a-harbor draft captured in Windows desktop Obsidian.
+These are real Windows desktop Obsidian screens from one invented harbor draft project.
+
+![Today](docs/demo/native-tracker-today.png)
+
+*After 54 words were entered in the synthetic vault, the Today panel tracks them toward a 250-word daily target and also shows recent activity and longer goals.*
 
 ![Native draft with live pacing and repeat annotations](docs/demo/native-revision.png)
 
-*Revision: blue for short sentences, orange for long, green for medium; repeated words are underlined.*
+*The pacing view shows short sentences in blue, medium in green, and long in orange, while the Repeat checker underlines repeats of letter and tide without changing the text.*
 
 ![Writing panel Note tab with reading time and sentence statistics](docs/demo/native-writing.png)
 
-*Writing panel Note tab with reading and sentence stats.*
+*The same harbor draft opens in the Note tab with a reading time, a dialogue and narration split, and sentence length statistics.*
+
+![Auto-symbols / Linguo shield](docs/demo/native-symbols-linguo.png)
+
+*Two envelope symbols appear beside letter, and Meren is flagged against the configured Maren; neither changes the Markdown.*
 
 ![Typographer bulk preview modal before applying edits](docs/demo/native-bulk-preview.png)
 
-*Typographer bulk preview before applying edits.*
+*The preview proposes 9 fixes across two sample Markdown notes before any change, and users can uncheck rows and keep a backup.*
+
+![Slopspace Exterminator](docs/demo/native-slopspace-result.png)
+
+*Slopspace Exterminator command changed two non-breaking spaces into normal spaces and left the wording unchanged; the measured non-breaking-space count is 2 → 0.*
 
 ## Modules
 
@@ -43,7 +55,7 @@ Build 1.1.2 from source:
 
 5. After copying the plugin files with Obsidian closed, reopen Obsidian and enable Authority in Settings → Community plugins.
 
-Version 1.1.2 is on main, not an independently published GitHub release. To update, replace only the three plugin files listed above and keep data.json, stats.json, and backups.
+Authority 1.1.2 is now publicly released at [the release page](https://github.com/whoisyonaa/authority/releases/tag/1.1.2), providing main.js, manifest.json and styles.css; when updating, preserve data.json, stats.json and backups.
 
 ## Privacy and license
 
