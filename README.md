@@ -5,12 +5,15 @@ Authority 1.1.2 is an Obsidian plugin for drafting and revising fiction, with an
 Screenshots use an invented letter-at-a-harbor draft captured in Windows desktop Obsidian.
 
 ![Native draft with live pacing and repeat annotations](docs/demo/native-revision.png)
+
 *Revision: blue for short sentences, orange for long, green for medium; repeated words are underlined.*
 
 ![Writing panel Note tab with reading time and sentence statistics](docs/demo/native-writing.png)
+
 *Writing panel Note tab with reading and sentence stats.*
 
 ![Typographer bulk preview modal before applying edits](docs/demo/native-bulk-preview.png)
+
 *Typographer bulk preview before applying edits.*
 
 ## Modules
