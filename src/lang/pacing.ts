@@ -22,7 +22,7 @@ export const ru: Record<keyof typeof en, string> = {
   "cmd.pacingToggle": "Ритм предложений: включить или выключить подсветку",
   "pace.toggled": "ритм предложений: {state}.",
   "pace.active": "Подсветка ритма включена",
-  "pace.activeDesc": "Тот же переключатель, что и кнопка на боковой панели.",
+  "pace.activeDesc": "Тот же переключатель, что и кнопка на ленте.",
   "pace.shortMax": "Короткие предложения",
   "pace.shortMaxDesc": "Предложения до этого числа слов считаются короткими.",
   "pace.longMin": "Длинные предложения",

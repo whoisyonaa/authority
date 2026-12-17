@@ -1,6 +1,6 @@
 {
   "name": "authority",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "A modular toolkit for fiction writers in Obsidian.",
   "main": "main.js",
   "private": true,

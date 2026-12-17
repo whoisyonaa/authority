@@ -1,68 +1,49 @@
-<h1 align="center"><img src="docs/demo/authority.svg" alt="Authority" width="1040"></h1>
+![Authority logo](docs/demo/authority.svg)
 
-<p align="center"><strong>Write and revise fiction in Obsidian.</strong><br>
-Track your progress, see how a scene reads, and edit your draft without leaving your vault.</p>
+Authority 1.1.2 is an Obsidian plugin for drafting and revising fiction, with an English/Russian UI, desktop and mobile support, and Obsidian 1.13.0 or newer.
 
-<p align="center"><a href="#modules">Modules</a> · <a href="#build-and-install">Build and install</a> · <a href="README.ru.md">Русская документация</a></p>
+Screenshots use an invented letter-at-a-harbor draft captured in Windows desktop Obsidian.
 
-## The writing workspace
+![Native draft with live pacing and repeat annotations](docs/demo/native-revision.png)
+*Revision: blue for short sentences, orange for long, green for medium; repeated words are underlined.*
 
-<p align="center">
-  <a href="docs/demo/writing-panel.webp"><img src="docs/demo/writing-panel.webp" alt="Desktop writing panel: 824 of 1,000 words, a seven-day chart, and weekly and monthly goals beside a draft" width="564"></a>
-  <a href="docs/demo/note-analysis.webp"><img src="docs/demo/note-analysis.webp" alt="Note analysis at phone width: a 72-word draft, reading time, dialogue balance, and sentence lengths" width="210"></a>
-</p>
+![Writing panel Note tab with reading time and sentence statistics](docs/demo/native-writing.png)
+*Writing panel Note tab with reading and sentence stats.*
 
-**Writing panel.** Check your daily goal and recent progress alongside the draft.<br>
-**Note analysis.** At phone width, see reading time, the dialogue-to-narration split, and how long your sentences run.
-
-*The previews use sample text and Obsidian styles in a browser. Version 1.1.0 has not been tested in native Obsidian or on physical devices.*
+![Typographer bulk preview modal before applying edits](docs/demo/native-bulk-preview.png)
+*Typographer bulk preview before applying edits.*
 
 ## Modules
 
-Enable each tool under **Settings → Authority**. The interface is available in English and Russian on desktop and mobile.
+- **Writing tracker:** goals, recent activity, and note metrics including reading time, dialogue/narration, and sentence length.
+- **Pacing view:** colors short, medium, and long sentences.
+- **Repeat checker:** near repeats and filler.
+- **Linguo shield:** name variants, mixed Cyrillic/Latin, and optional Russian е/ё.
+- **Auto-symbols:** a user dictionary overlays symbols beside terms without writing to the note.
+- **Typographer:** quotes, punctuation, and spaces.
+- **Slopspace Exterminator:** selected unusual spaces and zero-width marks.
 
-### Track and read
+## Use
 
-**Writing tracker.** Run **Open the writing panel** to set word or character goals and track streaks. Explore your activity calendar and monthly or yearly reports in **History**. Run **Analyze selection or note** to check a passage or the whole draft.
+Preview changes and uncheck any notes you do not want included; when applying, the plugin skips notes edited since the preview. Backups allow you to undo if they are enabled.
 
-### Revise a draft
+Commands include `Open the writing panel`, `Analyze selection or note`, and `Typographer: polish several notes…`. Settings are under Settings → Authority.
 
-Pacing view, Repeat checker, and Linguo shield each have a **toggle highlighting** command in the command palette. Highlights leave the text unchanged.
+## Install and update
 
-- **Pacing view** colors short, medium, and long sentences. Set your own length thresholds to spot runs of choppy or long sentences.
-- **Repeat checker** flags nearby repeats, words with a shared root, and filler phrases. Choose how many words apart to look and what to ignore.
-- **Linguo shield** flags variant spellings of names in your dictionary, mixed Latin and Cyrillic letters, and optional е/ё checks for Russian. Open the editor’s context menu on a marked word for suggested fixes.
-- **Auto-symbols** draws an image or symbol beside a term without changing the note. Add entries to its dictionary and choose where they appear in the editor or reading view.
+Build 1.1.2 from source:
 
-<p align="center"><a href="docs/demo/revision-marks.webp"><img src="docs/demo/revision-marks.webp" alt="Sample chapter: sentence length is color-coded, two mentions of letter are underlined, Lidia is flagged, and a clock symbol appears beside the word clock" width="776"></a></p>
+1. Use Node.js 22.13+ or 24.
+2. Run `npm ci --ignore-scripts`.
+3. Run `npm run check`.
+4. With Obsidian closed, copy `main.js`, `manifest.json`, and `styles.css` to `<vault>/.obsidian/plugins/authority/`.
 
-*Blue, green, and orange mark sentence lengths. Underlines point out the repeated “letter” and the “Lidia” variant. The clock comes from the Auto-symbols dictionary.*
+5. After copying the plugin files with Obsidian closed, reopen Obsidian and enable Authority in Settings → Community plugins.
 
-### Clean up a manuscript
+Version 1.1.2 is on main, not an independently published GitHub release. To update, replace only the three plugin files listed above and keep data.json, stats.json, and backups.
 
-- **Typographer.** Run **Typographer: polish this note (or selection)** for quotes, dashes, ellipses, and punctuation. Use **Typographer: polish several notes…** to apply your chosen rules in bulk.
-- **Slopspace exterminator.** Select **Clean this note** or **Scan the vault…** in its settings. Replace non-breaking and other selected spaces with regular spaces, or remove zero-width marks.
+## Privacy and license
 
-Both tools preview bulk edits so you can choose which notes to change. Keep backups on to undo the last run; notes edited after the preview are skipped.
+No analytics or transmission of note contents. Optional remote Auto-symbol images contact their host; local files or text symbols work offline.
 
-## Build and install
-
-Download the three plugin files from [GitHub Releases](https://github.com/whoisyonaa/authority/releases). To build them from source, use Node.js 22.13+ or 24:
-
-```sh
-npm ci --ignore-scripts
-npm run check
-```
-
-Authority 1.1.1 requires Obsidian 1.13.0 or later for searchable, native settings. If your Obsidian is older, update it before installing this release.
-
-1. With Obsidian closed, copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/authority/`.
-2. Reopen Obsidian and enable **Authority** under **Settings → Community plugins**.
-
-Updating? Test in a copy of your vault first. Replace only those three files and keep `data.json`, `stats.json` and any backups.
-
-## Privacy
-
-Authority does not send note contents or usage analytics. It stores settings, writing statistics, and backups in your vault. Auto-symbols can load images from URLs you add, which contacts the hosts of those images. Use vault images or text symbols to keep the plugin offline.
-
-[MIT license](LICENSE)
+License: [MIT](LICENSE). Russian documentation: [README.ru.md](README.ru.md).

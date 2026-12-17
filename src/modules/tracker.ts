@@ -474,7 +474,9 @@ export class TrackerModule extends Module {
   private updateStatus(): void {
     if (!this.statusEl) return;
     if (!this.ready) {
-      this.statusEl.setText(this.loadFailed ? t("tracker.paused") : "");
+      const text = this.loadFailed ? t("tracker.paused") : "";
+      this.statusEl.setText(text);
+      this.statusEl.setAttr("aria-label", text ? `${t("cmd.openPanel")}: ${text}` : t("cmd.openPanel"));
       return;
     }
     const goal = this.plugin.settings.tracker.goals.daily;

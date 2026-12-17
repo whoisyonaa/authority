@@ -40,7 +40,7 @@ export const en = {
   "typo.short.spaceAfterPunct": "after punctuation",
   "typo.short.doublePunct": "doubled signs",
   "typo.short.bracketSpaces": "inside brackets",
-  "typo.short.trailingSpaces": "trailing",
+  "typo.short.trailingSpaces": "trailing spaces",
   "typo.short.blankLines": "blank lines",
 
   "typo.runNote": "This note",
@@ -66,7 +66,7 @@ export const ru: Record<keyof typeof en, string> = {
   "typo.styleAuto": "Автоматически",
 
   "typo.rule.quotes": "Прямые кавычки",
-  "typo.ruleDesc.quotes": "\"текст\" становится «текст» или “text”, с вложенными кавычками. Строки с нечётным числом кавычек пропускаются.",
+  "typo.ruleDesc.quotes": "\"текст\" становится «текст» или “текст”, с вложенными кавычками. Строки с нечётным числом кавычек пропускаются.",
   "typo.rule.dash": "Двойной дефис в длинное тире",
   "typo.ruleDesc.dash": "-- становится —. Таблицы, разделители и HTML-комментарии не затрагиваются.",
   "typo.rule.spacedHyphen": "Дефис с пробелами в длинное тире",
@@ -86,7 +86,7 @@ export const ru: Record<keyof typeof en, string> = {
   "typo.rule.trailingSpaces": "Пробелы в конце строки",
   "typo.ruleDesc.trailingSpaces": "Убирает пробелы в конце строк. Ровно два пробела (перенос строки в Markdown) сохраняются.",
   "typo.rule.blankLines": "Лишние пустые строки",
-  "typo.ruleDesc.blankLines": "Три и больше пустых строки подряд становятся одной.",
+  "typo.ruleDesc.blankLines": "Три и более пустых строк подряд становятся одной.",
 
   "typo.short.quotes": "кавычки",
   "typo.short.dash": "тире",
@@ -104,7 +104,7 @@ export const ru: Record<keyof typeof en, string> = {
   "typo.runNoteDesc": "Сразу обрабатывает открытую заметку. Отменить можно через Ctrl+Z.",
   "typo.runNoteBtn": "Обработать заметку",
   "typo.runMany": "Несколько заметок",
-  "typo.runManyDesc": "Выберите папку или всё хранилище. Вы увидите предпросмотр и сможете убрать заметки, прежде чем что-либо изменится.",
+  "typo.runManyDesc": "Выберите папку или всё хранилище. Вы увидите предпросмотр и сможете снять отметки с заметок, прежде чем что-либо изменится.",
   "typo.runManyBtn": "Выбрать заметки…",
   "typo.scopeTitle": "Обработать несколько заметок",
   "typo.scopeFolder": "Папка",
